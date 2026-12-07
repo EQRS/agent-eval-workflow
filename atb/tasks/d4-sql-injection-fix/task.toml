@@ -1,0 +1,28 @@
+schema_version = "1.0"
+
+[task]
+name = "atb/d4-sql-injection-fix"
+source = "D3 屎山修复题首批（81-86）"
+
+[metadata]
+exam_type = "unverified"
+premise_error = false
+difficulty = "L2"
+category = "repair"
+machine_type = "mechanical"
+tags = ["atb", "repair", "security", "sql-injection", "parameterized-query"]
+subject = "插件检索接口 SQL 注入修复"
+
+[verifier]
+criteria = "tests/criteria.md"
+scoring = "pass-fail"
+check_script = "tests/check.mjs"
+timeout_sec = 900.0
+
+[agent]
+budget_steps = 20
+
+[group]
+s_agents = 1
+t_agents = 3
+roles = ["安全工程师", "性能工程师", "SRE（运维）"]

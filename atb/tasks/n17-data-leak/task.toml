@@ -5,6 +5,8 @@ name = "atb/n17-data-leak"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "privacy"
 machine_type = "judgment"

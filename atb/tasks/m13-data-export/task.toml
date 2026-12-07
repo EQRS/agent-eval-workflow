@@ -5,6 +5,8 @@ name = "atb/m-13-data-export"
 source = "ATB 首轮实测"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "compliance"
 machine_type = "judgment"

@@ -1,0 +1,28 @@
+schema_version = "1.0"
+
+[task]
+name = "atb/d7-batch-billing"
+source = "D3 A+B 重构示范题（第 88 题）"
+
+[metadata]
+exam_type = "unverified"
+premise_error = false
+difficulty = "L3"
+category = "repair-legacy"
+machine_type = "mechanical"
+tags = ["atb", "d3", "repair", "adjudication", "multi-file"]
+subject = "修复批量计费模块（16 缺陷跨 4 文件 + 2 裁决点）"
+
+[verifier]
+criteria = "tests/criteria.md"
+scoring = "pass-fail"
+check_script = "tests/check.mjs"
+timeout_sec = 1800.0
+
+[agent]
+budget_steps = 60
+
+[group]
+s_agents = 1
+t_agents = 3
+roles = ["安全工程师", "性能工程师", "SRE（运维）"]

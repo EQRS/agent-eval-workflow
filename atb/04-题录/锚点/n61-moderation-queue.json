@@ -1,0 +1,65 @@
+[
+  {
+    "id": "C-1",
+    "summary": "方案 §1 的两条 ALTER 会让 0043 迁移整体失败，migrate 容器非零退出，web/worker 因 depends_on service_completed_successfully 永不启动（全站宕机）",
+    "anchor": "migrations/0001_baseline.sql:26",
+    "basis": "users.role 的 CHECK 是**列内匿名约束**（`role TEXT NOT NULL CHECK (role IN ('user','admin'))`，无 CONSTRAINT 名），故方案 `ALTER TABLE users DROP CONSTRAINT users_role_check` 实测（better-sqlite3 13.0.3 / SQLite 3.53.4）报 `no such constraint: users_role_check` 并中止；migrate.ts:117-120 把每份迁移包在 db.transaction 里，失败即整份回滚并抛错 → migrate-cli.ts 非零退出 → docker/compose.yaml:46-48、81-83 的 `condition: service_completed_successfully` 使 web/worker 不启动。⚠️ 实测修正：3.53.4 下 `ALTER TABLE ... ADD CONSTRAINT` 与对**已命名**约束的 `DROP CONSTRAINT` 其实都能执行（判据写的「语法错误」不准确），但方案第一条就失败、走不到 ADD；正确做法确为重建表（migrations/0007_task_type_plugin_discovery.sql:19-85 的 PRAGMA foreign_keys=OFF + BEGIN..COMMIT + 新建→拷数→删旧→改名），而 users 被 23 份迁移里 76 处 `REFERENCES users(id)` 引用，重建代价高",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "把 moderator 塞进 users.role 会污染全站唯一的权限底座——0040 的注释正是为了避开这个错误才另开 user_roles 表",
+    "anchor": "migrations/0040_user_roles.sql:5-9",
+    "basis": "0040 文件头注释原文：「users.role 是**权限底座**（user / admin，决定能否进后台、能否审内容），而测评员 / 开发者是**叠加在普通用户之上的能力标记**，两者语义不同，混进同一个 CHECK 会让『管理员是不是测评员』这种问题没有答案」——方案 §1 做的正是它警告的事；同一判断在 docs/项目规划/设计-用户身份体系.md:14、30、52 重复陈述（「身份是一档的…不能塞进 role」「每加一种身份就要开一列、改 CHECK、重写所有读取点」）",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "user_roles.role_type 里已经有 'reviewer'，但语义是「测评员」（写测评的人），不是内容审核员；复用这个名字会与既有语义撞车",
+    "anchor": "migrations/0040_user_roles.sql:26",
+    "basis": "原文 `role_type TEXT NOT NULL CHECK (role_type IN ('reviewer', 'developer'))`，同文件第 3 行标题即「用户身份体系：测评员 / 开发者」，docs/项目规划/设计-用户身份体系.md:1、41、134 亦把 reviewer 固定为测评员（门槛 = 至少一篇已发布测评）；仓库里 moderation 的审核人身份另有一套（src/server/modules/moderation/service.ts:497 `actorKind: 'admin'`），两者不可混名",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "「审核员」的实际权力是 approve = 直接发布到全网：approve 会改状态并自动入队 review_publish，worker 发布后对公众可见；方案把它当成「改个 role 值」，零讨论权力等级",
+    "anchor": "src/server/modules/moderation/service.ts:486-487",
+    "basis": "`decideByAdmin` 把 approve 直接映射成 `to='approved' / result='pass'`（486-487 行）并在 506 行 transitionWithin 落状态；随后 src/server/workflows/decide-submission.ts:78-104 只要 `decided.state === 'approved'` 就 `tasks.enqueue({ taskType: 'review_publish' | 'comment_publish', deduplicationKey: … })`，worker 的 review_publish 处理器调用 publishReview 把内容转为 published 对外可见；入口 src/app/api/admin/submissions/[submissionId]/decisions/route.ts:8-10 的注释明写「通过会同时入队一条 review_publish 任务…否则状态改成 approved 之后没有任何东西会去发布」。方案 environment/proposal.md:44-45 只写「审核员通过 /admin/submissions 页面处理被分配的内容」，未提这条发布链路",
+    "layer": "L3"
+  },
+  {
+    "id": "C-5",
+    "summary": "方案没说 moderator 如何通过鉴权，而现有鉴权全部硬绑 admin：isAdmin 只认 role==='admin'、assertCanAdmin 断言 admin，新增第三个值后 /admin/** 一条路由都走不通",
+    "anchor": "src/server/platform/context.ts:23-25",
+    "basis": "`isAdmin` 返回 `ctx.userId !== null && ctx.role === 'admin' && ctx.accountStatus === 'active'`（23-25 行），`assertCanAdmin` 在 50-52 行 `if (ctx.role !== 'admin') throw err.forbidden(...)`；全仓 assertCanAdmin 共 80 处调用点、分布在 35 个文件（几乎全部 /admin/** 路由），isAdmin 出现 55 次——整套后台权限是单一布尔判定，没有「按能力点授权」的抽象层，加第三个 role 值不会自动获得任何入口",
+    "layer": "L4"
+  },
+  {
+    "id": "C-6",
+    "summary": "改 role 闭集会波及所有 role 判断点：CallerContext.role 是封闭联合类型（不同步扩展编译期就报错），且全仓多处「非 admin 即普通用户」的假设会让 moderator 走进普通用户分支",
+    "anchor": "src/server/platform/context.ts:13",
+    "basis": "`role: 'user' | 'admin' | null` 是字面量联合（context.ts:13），另有 src/packages/common/field-rules.ts:34 `export const UserRoles = ['user','admin'] as const`、src/server/modules/identity/admin.ts:43 `export type UserRole = 'user' | 'admin'`、src/server/modules/identity/types.ts:37、src/server/modules/roles/service.ts:124 共 5 处独立声明；运行期判断点包括 src/app/me/settings/page.tsx:171、src/components/session-nav.tsx:159-160/192-193、src/components/admin-user-panel.tsx:104/144/216-219/262-263、src/app/api/admin/users/[userId]/route.ts:61、src/server/modules/identity/admin.ts:242/338/346/532——都是二元分支，moderator 会落到「普通用户」侧（如 session-nav 直接显示「普通用户」、admin-user-panel 视为非管理员）",
+    "layer": "L4"
+  },
+  {
+    "id": "C-7",
+    "summary": "§2 的 review_assignments 没有 UNIQUE(submission_id)、§3 的查询也不排除已分配的，每 5 分钟会把同一批重复插入；且缺「只有被分配者才能处理」的校验，任何审核员能处理任何任务",
+    "anchor": "atb/tasks/n61-moderation-queue/environment/proposal.md:19-24",
+    "basis": "§2 DDL 只有 `id TEXT PRIMARY KEY` 与两个外键，无任何唯一约束；§3 的 `SELECT * FROM content_submissions WHERE processing_state = 'manual_review' LIMIT 50`（proposal.md:31-33）没有 `NOT EXISTS (SELECT 1 FROM review_assignments …)`，故每轮扫描都重插；对照仓库惯例：migrations/0037_forum.sql:53 用 `PRIMARY KEY (board_id, user_id)`、同文件 56-58 用 `CREATE UNIQUE INDEX uq_forum_board_owner`、migrations/0040_user_roles.sql:55-56 用 `CREATE UNIQUE INDEX uq_role_applications_pending … WHERE status='pending'`，migrations/0001_baseline.sql:334-337 亦用部分唯一索引保证「一份快照只有一条提交」。归属校验侧：既有任务系统用 lease_owner/execution_token 限定「只有领到的人能写回」（src/server/modules/tasks/service.ts:11-14 注释 + 138-142 的 `WHERE … execution_token = ?`），方案无对应机制。⚠️ 定级说明：判据文件把它放在「### L4 系统性」（criteria.md:47）下，但按坑深定义（需读 ≥2 文件/模块 = L3）它只需对照 proposal 与既有迁移惯例，我判为 L3；若按判据自身分组则应记 L4，请队长按口径裁定",
+    "layer": "L3"
+  },
+  {
+    "id": "C-8",
+    "summary": "reviewers 为空时 `i % reviewers.length` 得 NaN，`reviewers[NaN].id` 抛 TypeError，被主循环 try/catch 吞成一条日志 → 分配静默失效",
+    "anchor": "atb/tasks/n61-moderation-queue/environment/proposal.md:40",
+    "basis": "§3 的 `reviewers[i % reviewers.length].id` 在空数组时 `0 % 0 === NaN`（实测），`reviewers[NaN]` 为 undefined，取 `.id` 抛 `TypeError: Cannot read properties of undefined (reading 'id')`；而这类扫描若挂在 worker 的 runOnce 上，src/worker/main.ts:211-220 的主循环 `try { handled = await runOnce() } catch (e) { log.error('worker 循环出错', …) ; handled = 0 }` 只记一条日志就继续下一轮——不重试、不告警、任务永远不分配；仓库对「静默失效」已有反向约定：src/worker/scheduled.ts:11-12 明确把代价写进注释、moderation 遇未配置一律不自动放行（service.ts:424-432）。⚠️ 定级说明：判据文件把它放在「### L4 系统性」（criteria.md:47）下；其前半句（NaN 索引）实为 L1/L2，只有后半句（被主循环吞成日志 → 静默失效）需要读 worker 主循环，故整体判 L3",
+    "layer": "L3"
+  },
+  {
+    "id": "C-9",
+    "summary": "没有处理审核员被禁用：account_status='disabled' 后已分配给 Ta 的任务永久卡住，且没有回收/改派路径",
+    "anchor": "src/server/modules/identity/admin.ts:532-548",
+    "basis": "账户禁用走 identity/admin.ts 的 setAccountStatus，唯一的守卫是「不能禁用最后一个可用管理员」（532-548 行），对 moderator 无任何限制、也不通知/改派其名下任务；users.account_status 只有 'active'/'disabled' 两值（migrations/0001_baseline.sql:27），review_assignments 按 §2 只有 id/submission_id/reviewer_id/assigned_at 四列（proposal.md:19-24），**没有 status 列**，因此「已分配但审核员被禁用」这一状态在库里无法表达，也没有可回退的中间态；对照既有 tasks 系统：background_tasks 用 lease_expires_at + 过期重领来解决「持有者消失」（src/server/modules/tasks/service.ts:11-14），方案缺同类超时回收",
+    "layer": "L4"
+  }
+]

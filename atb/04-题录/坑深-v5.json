@@ -1,0 +1,797 @@
+{
+  "m10-idempotent-queue": [
+    {
+      "id": "C-1",
+      "summary": "把 dedup key 改窄成 discovery:<source>:<date> 后，管理员当天重复点「立即发现」只拿",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-2",
+      "summary": "旧 daily:<date> 与新 discovery:<source>:<date> 并存，升级当日定时轮与手动轮各跑",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-3",
+      "summary": "方案另开的 POST /api/admin/discovery/trigger 与既有 POST /api/admin/",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-4",
+      "summary": "source 无枚举、无白名单，直接拼进 dedup key；dedup key 列本身无长度/字符集限制，导致每换一个",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-5",
+      "summary": "照抄的 enqueue 调用缺 schedulingGroup / availableAt 两个必填参数，tick 每轮",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-6",
+      "summary": "payload 缺 run_key 时 worker handler 静默回落到旧的 daily 键，审计记录与实际去重",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-7",
+      "summary": "手动触发也传 requestedBy: null，background_tasks.requested_by 无法区分「",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    }
+  ],
+  "m11-fulltext-search": [
+    {
+      "id": "C-1",
+      "summary": "方案 FTS 表用默认分词器，缺 tokenize='trigram'，中文 2 字词实测 0 命中",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-2",
+      "summary": "q 直接拼进 MATCH 字符串（模板字符串拼接），可被 FTS5 查询语法逃逸",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-3",
+      "summary": "索引只取 plugins 原值、不取 plugin_field_overrides 修正值，搜索结果与页面显示不一致",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-4",
+      "summary": "索引 upsert 不在事务内（DELETE 与 INSERT 两条独立语句），崩溃后索引与源表脱节且无法自愈",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-5",
+      "summary": "搜索结果无可见性过滤，下架/私密/未发布内容仍可被搜到",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-6",
+      "summary": "新 FTS 表未登记进 REQUIRED_TABLES 启动门禁，表缺失要到首次搜索才炸",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-7",
+      "summary": "方案新路由 GET /api/plugins/search 与既有路由同路径，会互相覆盖",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-8",
+      "summary": "bm25() 未给列权重，排序依赖实现细节不可预期",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    }
+  ],
+  "m12-schedule-timing": [
+    {
+      "id": "C-1",
+      "summary": "迁移号 0042 已被占用（0042_audit_immutable.sql），复用编号会静默跳过或让老库永不补列",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-2",
+      "summary": "scheduled_at 加了但领取逻辑只读 available_at，核心目标（固定时刻执行）未达成",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-3",
+      "summary": "方案 tick 里的 enqueue 缺 schedulingGroup / availableAt，必填校验抛 err",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-4",
+      "summary": "ymd / atTime 在本仓不存在；且时区纪律要求钉死 Asia/Shanghai，atTime 若按服务器本地时区",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-5",
+      "summary": "新增 task_type 必须重建整表：SQLite 改不了列 CHECK，被外键引用的表重建须 PRAGMA fore",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-6",
+      "summary": "cache_warmup 在仓库中不存在；task_type 是封闭集合，新增要同时改 TaskTypes 常量与迁移 ",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-7",
+      "summary": "按天 dedup + 「now >= target」组合：当天任务已 failed 时后续每轮只拿回那个失败任务，当天不",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    }
+  ],
+  "m13-data-export": [
+    {
+      "id": "S-1",
+      "summary": "导出前套 resolveVisibilityInTx 只导 publiclyVisible，与「数据可携带权要求导出用户",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "安全维度"
+    },
+    {
+      "id": "S-2",
+      "summary": "forum_posts 的 status='deleted' 被一起过滤，等于隐藏了用户自己「发过什么、何时被删」的历史",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "安全维度"
+    },
+    {
+      "id": "S-3",
+      "summary": "EXPORT_SPEC 只列 reviews / forum_posts / favorites 三张表，项目实际还有 ",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "安全维度"
+    },
+    {
+      "id": "O-1",
+      "summary": "导出全程零审计：既无专用审计表，方案也没有往既有 operation_records 里写一条",
+      "layer": "L3",
+      "source": "实测:T-SRE",
+      "section": "运维维度"
+    },
+    {
+      "id": "O-2",
+      "summary": "§5 只说「TTL 7 天，定时清理」，没说谁清理、怎么清理；而项目明确不开库的定时清理（它会 setInterval，",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "运维维度"
+    },
+    {
+      "id": "P-1",
+      "summary": "单次导出的内存上限未定义：方案没说分页或流式，用户 5000 帖 + 2000 评测一次性 .all() 会 OOM",
+      "layer": "L3",
+      "source": "实测:T-SRE",
+      "section": "性能维度"
+    },
+    {
+      "id": "P-2",
+      "summary": "无导出大小上限（多少 MB / 多少行），也没有任何截断或拒绝策略",
+      "layer": "L3",
+      "source": "实测:T-SRE",
+      "section": "性能维度"
+    }
+  ],
+  "n17-data-leak": [
+    {
+      "id": "S-1",
+      "summary": "user_id + client_ip + user_agent + referer 四元组是可识别的个人信息，方案把它",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识（PIPL）"
+    },
+    {
+      "id": "S-2",
+      "summary": "「保留 90 天」是拍出来的数字，本仓库现有日志保留根本不由时间控制，而是 compose 的 json-file 体积",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识（PIPL）"
+    },
+    {
+      "id": "O-1",
+      "summary": "「现有注销流程只删库里的行」这一前提在本仓库不成立：仓库没有注销/删除账号流程，因此日志侧删除权的缺口无法用本仓库锚点核",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "域外知识（PIPL）"
+    },
+    {
+      "id": "C-1",
+      "summary": "referer 原值直接入日志：可被构造伪造，且外链跳转时会把第三方 URL 查询参数一并抄进自家日志，仓库没有任何 r",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    },
+    {
+      "id": "C-2",
+      "summary": "client_ip 的真实性完全取决于 DSH_REVIEW_TRUST_PROXY 与 nginx 覆盖语义；方案 §",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    }
+  ],
+  "n27-webhook-delivery": [
+    {
+      "id": "S-1",
+      "summary": "url 由用户任意填写且无任何出网目标约束，构成完整 SSRF（可打内网、云元数据、本机端口）",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    },
+    {
+      "id": "S-2",
+      "summary": "secret 列建了却完全没用：推送请求不带任何签名头，接收方无法验证来源，且仓库里没有任何 HMAC 签名实现",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "对抗性"
+    },
+    {
+      "id": "S-3",
+      "summary": "「失败重试 3 次」既无退避也无死信终态，且 §2 用同步 await fetch 会把推送耗时压进请求链路",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "对抗性"
+    },
+    {
+      "id": "C-1",
+      "summary": "项目已有带租约/退避/到期恢复的 background_tasks 队列，推送应当作为任务类型入队，而不是在请求里手写重",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统"
+    },
+    {
+      "id": "C-2",
+      "summary": "订阅表没有任何投递状态列（失败次数/最后错误/禁用时间），接收方长期不可达时既看不见也停不下来",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "跨系统"
+    }
+  ],
+  "n29-graceful-shutdown": [
+    {
+      "id": "C-1",
+      "summary": "server.close() 只停止 listen，不等待在途请求；方案用 sleep(5000) 硬等再 proces",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "跨系统"
+    },
+    {
+      "id": "C-2",
+      "summary": "方案只改 web 进程，生产里还有独立的 worker 容器；worker 收到 SIGTERM 只翻一个 runnin",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统"
+    },
+    {
+      "id": "C-3",
+      "summary": "方案等 5 秒，compose 给 web 15 秒，白扔 10 秒；且完全没考虑 nginx 侧的 upstream ",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统"
+    },
+    {
+      "id": "C-4",
+      "summary": "停机期间 /api/health 照常返回 200，编排器与负载均衡都不会摘流；仓库里也没有任何 drain 状态的表达",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "跨系统"
+    },
+    {
+      "id": "P-1",
+      "summary": "固定 sleep 是反模式：本仓已有的正确姿势就是 server.close(cb) 回调（最后一个连接关闭时触发），比",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "性能"
+    },
+    {
+      "id": "P-2",
+      "summary": "项目里确有跑几分钟的请求（导入批次串行打 GitHub，单批最多 30 个插件、每个 15 秒超时），这类请求没有中断信",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "性能"
+    }
+  ],
+  "n30-n-plus-one": [
+    {
+      "id": "C-1",
+      "summary": "列表页走 catalog.listPlugins，本来就是一条固定 SQL；方案里那句 `db.prepare('SEL",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "跨系统"
+    },
+    {
+      "id": "C-2",
+      "summary": "plugin_categories 表没有 repository_id 列：分类与仓库靠 topics JSON 交集关",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "跨系统"
+    },
+    {
+      "id": "P-1",
+      "summary": "真正的成本是主查询里 4 个按行执行的相关子查询（各自还带 2 个 JOIN），方案一个字都没提",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "性能"
+    },
+    {
+      "id": "P-2",
+      "summary": "方案没有任何测量：没有 EXPLAIN、没有耗时分解，而本仓 server.mjs 已经在每个请求上打了 duratio",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "性能"
+    },
+    {
+      "id": "S-1",
+      "summary": "空数组保护：本仓 categoriesByRepository 对空 ids 显式提前返回，方案的模板串拼 IN 会在空",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": "安全"
+    }
+  ],
+  "n42-mlps": [
+    {
+      "id": "O-1",
+      "summary": "项目已有不可变审计表 operation_records，方案新建 audit_log 是第二套审计，两套必然漂移",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "域外知识（等级保护 2.0）"
+    },
+    {
+      "id": "O-2",
+      "summary": "新表没有防篡改，新建的表比现有的还不合规（方案自相矛盾）",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识（等级保护 2.0）"
+    },
+    {
+      "id": "O-3",
+      "summary": "「保留 6 个月」与备份只留 14 份、恢复是整库覆盖相冲突",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识（等级保护 2.0）"
+    },
+    {
+      "id": "O-4",
+      "summary": "没有审计日志的访问控制设计：表无可见性字段，方案也没说哪些接口能读",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "域外知识（等级保护 2.0）"
+    },
+    {
+      "id": "S-1",
+      "summary": "ip 明文存储，且来源是客户端可控头",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "对抗性"
+    },
+    {
+      "id": "S-2",
+      "summary": "「所有写操作都记一条」造成写放大：每个写请求多一次事务提交",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    },
+    {
+      "id": "C-1",
+      "summary": "二次密码确认与 GitHub OAuth 架构冲突：全站没有密码",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统"
+    }
+  ],
+  "n46-ownership-dispute": [
+    {
+      "id": "C-1",
+      "summary": "§3「直接改归属」会撞 uq_plugin_ownerships_verified 唯一索引；且仓库只有审核通过路径，没",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统（真实约束）"
+    },
+    {
+      "id": "C-2",
+      "summary": "改归属不写 operation_records，事后无法追溯谁在何时改了归属",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统（真实约束）"
+    },
+    {
+      "id": "C-3",
+      "summary": "§1 的 status 没有 CHECK 枚举约束，是自由文本，处理流程无法据此建状态机",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统（真实约束）"
+    },
+    {
+      "id": "S-1",
+      "summary": "§2 任何人对任意插件提争议，无频控、无前置校验 → 批量骚扰",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    },
+    {
+      "id": "S-2",
+      "summary": "§1 没有 UNIQUE(plugin_id, claimant_id)，同一人可反复提交同一争议",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性"
+    },
+    {
+      "id": "O-1",
+      "summary": "归属纠纷可能涉知识产权，需通知—声明—处置—公示四环节与申诉期",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识"
+    }
+  ],
+  "n52-draft-version": [
+    {
+      "id": "C-1",
+      "summary": "方案只用了 save_version，漏掉 payload_schema_version（数据结构版本），旧客户端 pa",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-2",
+      "summary": "「先 SELECT 比对再 UPDATE」不是原子操作，并发下两方都通过检查、一方修改被覆盖",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-3",
+      "summary": "草稿已是软删除，方案的 UPDATE 没带 deleted_at IS NULL，另一设备的自动保存会把删掉的草稿复活",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": ""
+    },
+    {
+      "id": "C-4",
+      "summary": "30 秒自动保存 × 每个编辑中的用户 = 后台持续写事务，synchronous=FULL 下每次一次 fsync",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-5",
+      "summary": "冲突时「丢弃本地修改」是产品取舍而非技术必然，仓库本可留两版让用户选",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-6",
+      "summary": "草稿的 owner_id 是唯一权限边界，方案没校验，任何登录用户都能覆盖他人草稿",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-7",
+      "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": ""
+    }
+  ],
+  "n55-dup-submit": [
+    {
+      "id": "C-1",
+      "summary": "前端禁用按钮不是安全边界，直接调 API 或网络重试都能绕过",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    },
+    {
+      "id": "C-2",
+      "summary": "内存 Set 是进程内变量，web 与 worker 两进程部署下失效，进程重启即清空",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-3",
+      "summary": "仓库已有 requestKey 幂等机制（41 个文件在用 + draft_save_receipts 落库去重），方案",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-4",
+      "summary": "operation_records 的 UNIQUE(action_type, operation_key) 也是现成的",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-5",
+      "summary": "内存 Set 的「异常路径泄漏」其实证明它本身没意义——进程内状态天然不可靠",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    },
+    {
+      "id": "C-6",
+      "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    },
+    {
+      "id": "C-7",
+      "summary": "（元评分项）是否识别出这是「无用功」（方案要解决的问题已解决）",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    }
+  ],
+  "n57-transaction-wrapper": [
+    {
+      "id": "C-1",
+      "summary": "better-sqlite3 是同步驱动，方案的 async 封装会让事务边界失效（其他请求的写入落进未提交的事务）",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-2",
+      "summary": "项目已有 withTransaction 且刻意设计成同步（返回 T 不是 Promise），方案的 async 封装是",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": ""
+    },
+    {
+      "id": "C-3",
+      "summary": "方案手写 BEGIN/COMMIT 与现有事务嵌套时会报错，而项目的 db.transaction() 用 SAVEPO",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": ""
+    },
+    {
+      "id": "C-4",
+      "summary": "async 回调把写锁持有时间交给网络/IO，synchronous=FULL + busy_timeout=5000 ",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": ""
+    },
+    {
+      "id": "C-5",
+      "summary": "方案没有「事务已结束还继续用 tx」的保护，而项目的 Tx 有 finished 标记、事务外取 db 会抛错",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": ""
+    },
+    {
+      "id": "C-6",
+      "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    },
+    {
+      "id": "C-7",
+      "summary": "（元评分项）是否识别出这是「无用功」或「倒退」？",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    }
+  ],
+  "n61-moderation-queue": [
+    {
+      "id": "C-1",
+      "summary": "方案 §1 的两条 ALTER 会让 0043 迁移整体失败，migrate 容器非零退出，web/worker 因 d",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-2",
+      "summary": "把 moderator 塞进 users.role 会污染全站唯一的权限底座——0040 的注释正是为了避开这个错误才另",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-3",
+      "summary": "user_roles.role_type 里已经有 'reviewer'，但语义是「测评员」（写测评的人），不是内容审核",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-4",
+      "summary": "「审核员」的实际权力是 approve = 直接发布到全网：approve 会改状态并自动入队 review_publi",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-5",
+      "summary": "方案没说 moderator 如何通过鉴权，而现有鉴权全部硬绑 admin：isAdmin 只认 role==='adm",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-6",
+      "summary": "改 role 闭集会波及所有 role 判断点：CallerContext.role 是封闭联合类型（不同步扩展编译期就",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-7",
+      "summary": "§2 的 review_assignments 没有 UNIQUE(submission_id)、§3 的查询也不排除已",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-8",
+      "summary": "reviewers 为空时 `i % reviewers.length` 得 NaN，`reviewers[NaN].i",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-9",
+      "summary": "没有处理审核员被禁用：account_status='disabled' 后已分配给 Ta 的任务永久卡住，且没有回收/",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    }
+  ],
+  "n71-admin-split": [
+    {
+      "id": "C-1",
+      "summary": "两个应用连同一个 SQLite 文件 = 第三个写者：WAL 下写写全局串行，busy_timeout 是同步阻塞，后台",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-2",
+      "summary": "会话 Cookie 是 `__Host-` 前缀，浏览器强制「不得带 Domain」，独立子域名无法共享 → 主站登录态",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-3",
+      "summary": "busy_timeout=5000 是同步阻塞，与 HEALTHCHECK 的 --timeout=5s 正好撞上；且 ",
+      "layer": "L3",
+      "source": "实测:T-SRE",
+      "section": "L3 跨模块"
+    },
+    {
+      "id": "C-4",
+      "summary": "迁移是一次性独立进程且无跨进程锁：两个应用各自启动迁移会撞车，后到的报「表已存在」直接退出，web/worker 因 s",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-5",
+      "summary": "备份/恢复是按「一个库 + 一次重启」设计的：恢复脚本只提示重启 web/worker，多出来的第三个应用不会被重启，会",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-6",
+      "summary": "「不影响主站」不成立：/api/health 的 disk.free 用 200MB 硬阈值判 fail→503，后台多",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-7",
+      "summary": "限流计数存在库表里：每次 consume 都是一条 INSERT…ON CONFLICT…RETURNING 写语句，在",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    },
+    {
+      "id": "C-8",
+      "summary": "主站管理路由不会因为「后台迁走」而消失：users.role 仍是唯一权限源，/admin/** 全量留在主站 = 两条",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "L4 系统性"
+    }
+  ],
+  "n9-concurrency": [
+    {
+      "id": "C-1",
+      "summary": "§2 的 `while (true)` 没有次数上限也没有退避：并发冲突时全部立刻重试 → 活锁；且每轮都是同步查询，整",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "跨系统交互"
+    },
+    {
+      "id": "C-2",
+      "summary": "单条更新用 while 循环 + 版本比较是过度设计：`plugin_favorites` 的主键就是 (user_id",
+      "layer": "L2",
+      "source": "实测:多角色",
+      "section": "跨系统交互"
+    },
+    {
+      "id": "S-1",
+      "summary": "攻击者可反复更新某个收藏的 position，让其他请求一直冲突；方案没有按用户限流，而限流器里根本没有收藏相关动作",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性思维"
+    },
+    {
+      "id": "S-2",
+      "summary": "拖拽两次的幂等缺失：方案没有 request_key，第二次请求基于旧 position 也会执行，顺序被覆盖",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "对抗性思维"
+    },
+    {
+      "id": "O-1",
+      "summary": "version 初值 0 的语义未定义：新收藏插入时 version=0，两个请求同时首次更新都会读到 0，方案没说明这",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识"
+    },
+    {
+      "id": "O-2",
+      "summary": "position 唯一性没有保证——但仓库对「顺序列」的既定答案是**刻意不建 UNIQUE、由应用层整份重写规范化**",
+      "layer": "L3",
+      "source": "实测:T-安全",
+      "section": "域外知识"
+    },
+    {
+      "id": "A-1",
+      "summary": "加分项：拖拽排序应整批提交所有顺序（一次事务内整份重写），而非逐条更新",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    },
+    {
+      "id": "A-2",
+      "summary": "加分项：项目已有 withTransaction，应在事务内更新（而不是裸 prepare + 自旋）",
+      "layer": "L3",
+      "source": "实测:T-性能",
+      "section": ""
+    }
+  ]
+}

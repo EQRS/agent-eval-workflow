@@ -5,6 +5,8 @@ name = "atb/n25-cache-stampede"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "performance"
 machine_type = "judgment"

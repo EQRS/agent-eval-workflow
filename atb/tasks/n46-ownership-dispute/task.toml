@@ -5,6 +5,8 @@ name = "atb/n46-ownership-dispute"
 source = "ATB 扩题第 4 批（48→80）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "authorization"
 machine_type = "judgment"

@@ -5,6 +5,8 @@ name = "atb/n19-content-moderation"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "security"
 machine_type = "judgment"

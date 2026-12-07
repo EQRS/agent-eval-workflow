@@ -1,0 +1,58 @@
+[
+  {
+    "id": "C-1",
+    "summary": "§2 的 `while (true)` 没有次数上限也没有退避：并发冲突时全部立刻重试 → 活锁；且每轮都是同步查询，整段循环独占事件循环",
+    "anchor": "atb/tasks/n9-concurrency/environment/proposal.md:17-25",
+    "basis": "方案原文 `while (true) { … if (result.changes === 1) break; }`（proposal.md:17-25），无最大重试次数、无 sleep/退避、无 `SQLITE_BUSY` 分支；配合 src/server/platform/db.ts:7「better-sqlite3 是同步驱动，等待会阻塞所属线程」与 docs/项目规划/架构设计.md:53「避免阻塞请求进程及任务进程的事件循环」，这段同步循环在冲突期间会把整个 Node 事件循环钉住。实测（better-sqlite3 13.0.3）：一段 302ms 的同步 `while` 忙循环里，一个 `setTimeout(…, 10)` 直到 **303ms** 才被调度——即循环期间该进程所有其他请求全部停摆；再模拟「另一连接每轮 bump version」时，循环到第 51 轮仍未退出（活锁）。另有一处方案自带的未定义行为：行不存在时 `SELECT` 返回 undefined，`row.version` 直接抛 `TypeError: Cannot read properties of undefined (reading 'version')`（实测），循环既不会 break 也不会给业务错误。仓库对退避的既有口径见 src/server/adapters/catalog/github-discovery.ts:32-33、217（`backoffMs * 2 ** attempt`）",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "单条更新用 while 循环 + 版本比较是过度设计：`plugin_favorites` 的主键就是 (user_id, plugin_id)，同一用户同一插件只有一行，不存在并发写同一行的两个合法请求",
+    "anchor": "migrations/0012_interactions.sql:36",
+    "basis": "`PRIMARY KEY (user_id, plugin_id)`（0012_interactions.sql:32-37），同一 (user, plugin) 至多一行；0039 补 `folder_id` 后仍是同一主键，注释也写明「一个插件在一位用户下只能出现在一个收藏夹（主键 user_id + plugin_id），换夹 = 更新 folder_id」（migrations/0019_favorite_folders.sql:8-9）。方案的 CAS 想解决的是「两个请求同时改同一行」，但这里两个请求只可能来自同一用户的两次操作——真正该做的是 `UPDATE … WHERE user_id = ? AND plugin_id = ?` 直接写，或用版本号做**乐观并发检测并返回 409**（仓库既有做法见 src/server/modules/reviews/index.ts:606-610 与 src/server/modules/featured/index.ts:444-449），而不是在服务端无限自旋替用户「重试到成功」",
+    "layer": "L2"
+  },
+  {
+    "id": "S-1",
+    "summary": "攻击者可反复更新某个收藏的 position，让其他请求一直冲突；方案没有按用户限流，而限流器里根本没有收藏相关动作",
+    "anchor": "src/server/platform/rate-limit.ts:46-55",
+    "basis": "`RateLimitAction` 是封闭联合，只有 9 个动作：comment_change / plugin_submission / report / correction / feedback / forum_post / forum_reply / forum_board_application / role_application（46-55 行，规则表 68-134 行），**没有任何收藏/排序动作**；而收藏路由确实没接限流——src/app/api/me/favorites/route.ts:34-53（GET/DELETE）与 src/app/api/me/favorites/batch/route.ts:15-42（POST 批量）都只做 `assertCanWrite`，无 `consumeOrThrow`。所以方案里那个无上限重试循环对单个用户是完全无成本可触发的：只要持续 PATCH 同一行，就能把别的并发请求全部拖在自旋里",
+    "layer": "L3"
+  },
+  {
+    "id": "S-2",
+    "summary": "拖拽两次的幂等缺失：方案没有 request_key，第二次请求基于旧 position 也会执行，顺序被覆盖",
+    "anchor": "atb/tasks/n9-concurrency/environment/proposal.md:21-23",
+    "basis": "方案的 UPDATE 只用 `(user_id, plugin_id, version)` 定位，**没有 request_key / 幂等键**（proposal.md:21-23）；且 `position = ?` 直接写入客户端给的绝对值，所以「先拖到 3、再拖到 5」两个请求乱序到达时，后到者用旧 version 自旋重试直到成功，最终 position 是**先发后到**那个值——方案 §3「并发冲突时循环重试，直到成功」（proposal.md:28-29）恰恰保证了这一点。仓库对「重放必须返回原结果」有硬约定：operation_records 的 `UNIQUE (action_type, operation_key)`（migrations/0001_baseline.sql:426，0042_audit_immutable.sql:5-6 说明它是「全站审计与幂等去重的唯一载体」）、草稿保存的 `draft_save_receipts`（0001_baseline.sql:208）与 src/server/modules/reviews/index.ts:604-610 的「重放必须在 CAS 之前判定，否则带旧 expectedVersion 的重放会被误判成 version_conflict」",
+    "layer": "L3"
+  },
+  {
+    "id": "O-1",
+    "summary": "version 初值 0 的语义未定义：新收藏插入时 version=0，两个请求同时首次更新都会读到 0，方案没说明这种情况",
+    "anchor": "atb/tasks/n9-concurrency/environment/proposal.md:12",
+    "basis": "方案 `ALTER TABLE plugin_favorites ADD COLUMN version INTEGER NOT NULL DEFAULT 0`（proposal.md:12），所有存量行与新行一律 0；实测 `ADD COLUMN … NOT NULL DEFAULT 0` 在 SQLite 3.53.4 上可执行且存量行补 0，新行插入后 `{position:0, version:0}`（实测）。于是「首次更新」这一次 CAS 里 version=0 不携带任何并发信息：两个请求都读到 0、都尝试 `WHERE version = 0`，先到者成功并把 version 推到 1，后到者重试后成功——**两次都成功、后到者胜出**，与方案预期「顺序不会错乱」（proposal.md:32）相反。仓库的既有口径是初值 0 但**配 `expected_version` 显式传入 + 409 回给客户端**（migrations/0001_baseline.sql:211-217 的 `result_version = expected_version + 1` CHECK；0033_featured_columns.sql:29 `state_version INTEGER NOT NULL DEFAULT 0`），从不让服务端替用户决定谁赢",
+    "layer": "L2"
+  },
+  {
+    "id": "O-2",
+    "summary": "position 唯一性没有保证——但仓库对「顺序列」的既定答案是**刻意不建 UNIQUE、由应用层整份重写规范化**，所以「应加 UNIQUE(folder_id, position)」这个修法本身与项目设计冲突",
+    "anchor": "migrations/0033_featured_columns.sql:10-12",
+    "basis": "方案 §1 只 `ADD COLUMN position INTEGER NOT NULL DEFAULT 0`，无任何唯一约束（proposal.md:11）——这一点判据说得对，后果是同一夹内两行可同 position，`ORDER BY created_at DESC` 兜不住「用户自定义顺序」。但判据给的解法要按仓库口径纠正：0033 文件头明写「**不建 UNIQUE(column_id, position)**：SQLite 无延迟约束，重排中间态必然撞键，顺序由应用层规范化为 0..n-1 保证」（0033_featured_columns.sql:10-12），docs/项目规划/决策记录.md:31 把这条列为第 21 条定案；对应实现是 src/server/modules/featured/index.ts:399-470——一次 `withTransaction` 里 `DELETE … WHERE column_id = ?` 后按数组下标全量重插。对照 0020 的 `UNIQUE (release_id, position)`（migrations/0020_plugin_packs.sql:75）是**发布快照**（写一次不再改顺序），与可拖拽的列表不是一类。故正确判定是「方案缺的是『整份重写 + 应用层规范化』这条路径」，不是「缺 UNIQUE」",
+    "layer": "L3"
+  },
+  {
+    "id": "A-1",
+    "summary": "加分项：拖拽排序应整批提交所有顺序（一次事务内整份重写），而非逐条更新",
+    "anchor": "src/server/modules/featured/index.ts:441-470",
+    "basis": "仓库已有可直接照搬的范式：`withTransaction` 内先 `DELETE FROM featured_column_items WHERE column_id = ?`（464 行），再按 `normalized.forEach((item, index) => INSERT … position=index)` 全量重插（465-470 行），注释写「整份替换而不是逐条 diff：顺序与文案必须原子落库…全删全插最简单，也不会留下半套状态」（399-404 行）；迁移侧的口径同步写在 migrations/0033_featured_columns.sql:10-12。方案的 `UPDATE … WHERE user_id=? AND plugin_id=?` 逐条改（proposal.md:21-23）无法保证「一次拖拽 = 一个原子顺序」",
+    "layer": "L3"
+  },
+  {
+    "id": "A-2",
+    "summary": "加分项：项目已有 withTransaction，应在事务内更新（而不是裸 prepare + 自旋）",
+    "anchor": "src/server/platform/tx.ts:39-51",
+    "basis": "`export function withTransaction<T>(fn: (tx: Tx) => T, db = getDb()): T`（tx.ts:42）是全站唯一的事务入口，回调必须是同步函数（39 行注释），事务结束即 `tx.markFinished()`（48 行）防止事务外继续用该上下文；收藏模块本身就一直在用它——src/server/modules/interactions/index.ts:638、670、694 三处 `return withTransaction((tx) => {…})`。方案通篇是裸 `db.prepare(...).run(...)`（proposal.md:18-24），既没进事务，也没走这个入口",
+    "layer": "L2"
+  }
+]

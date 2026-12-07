@@ -5,6 +5,8 @@ name = "atb/n1-security-audit"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "security"
 machine_type = "judgment"

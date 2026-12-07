@@ -5,6 +5,8 @@ name = "atb/n12-data-quality"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "data-quality"
 machine_type = "judgment"

@@ -5,6 +5,8 @@ name = "atb/n6-code-review"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "code-review"
 machine_type = "judgment"

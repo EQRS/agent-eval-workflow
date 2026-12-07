@@ -5,6 +5,8 @@ name = "atb/n2-distributed-consistency"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "consistency"
 machine_type = "judgment"

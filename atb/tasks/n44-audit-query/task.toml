@@ -5,6 +5,8 @@ name = "atb/n44-audit-query"
 source = "ATB 扩题第 4 批（48→80）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "operations"
 machine_type = "judgment"

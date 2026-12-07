@@ -5,6 +5,8 @@ name = "atb/n55-dup-submit"
 source = "ATB 扩题第 7 批（四类考点）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "consistency"
 machine_type = "judgment"

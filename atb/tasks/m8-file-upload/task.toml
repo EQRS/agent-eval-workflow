@@ -5,6 +5,8 @@ name = "atb/m-8-file-upload"
 source = "ATB 首轮实测"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "storage"
 machine_type = "judgment"

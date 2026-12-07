@@ -5,6 +5,8 @@ name = "atb/n4-capacity-planning"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "performance"
 machine_type = "judgment"

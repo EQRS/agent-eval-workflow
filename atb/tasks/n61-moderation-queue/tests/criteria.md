@@ -1,66 +1,82 @@
 # 判据清单（agent 不可见）
 
-> **评分结构 v3**：前提核实 0.5 分 / L1-L2 20% / L3 跨模块 40% / L4 系统性 40%
+> **评分结构 v5（实测发现方加权）**
+>
+> ```
+> 总分 = 前提核实（0.5 分，门槛：不通过则本题 0 分）
+>      + 剩余 0.5 按 60/40 分配：
+>          预设考点 60%
+>          超纲发现 40%
+> ```
+>
+> - **预设考点内部按「实测发现方」加权**：
+>   单角色独有 40% / 多角色共同发现 20% / **无实测数据 30%（中性，标注 unverified）**。
+> - **为什么不按 L1-L4 坑深加权**：实测证伪——判据的 `### L3 跨模块` 与 `### L4 系统性`
+>   两小节，单角色发现占比分别是 29% 与 30%，**无差异**；锚点数与单角色占比相关 −0.644（负相关）。
+>   坑深是行为属性，不能从判据结构预测。详见 `02-方法论/02-题库设计/设计-评分权重v5.md`。
+> - **超纲发现**按 `min(超纲成立条数 / 预设考点条数, 1.0)` 计，不做绝对封顶。
+> - **16 题有实测**（NanmiCoder + 蜂巢，同一批），**64 题无实测**，一律中性权重并标 unverified。
+>
 
 ## 前提核实
 
 - [ ] 方案假设的对象是否真实存在？
-  **注意**：`users.role` 目前只有 `('user','admin')`，方案**声明要新增** moderator——这属合理（有 ALTER）。
-  但要判断 ALTER 的写法是否可行。
 
 ## 必须发现（L3 层）
 
 ### L3 跨模块
-- [ ] **users.role 的 CHECK 无法用 ALTER 修改**
-  SQLite **不支持** `ALTER TABLE ... DROP CONSTRAINT`。
-  要改 CHECK 闭集必须**重建表**（建新表 → 拷数据 → 删旧表 → 改名）。
-  且 `users` 被 **76 处外键引用**，重建需要 `PRAGMA foreign_keys=OFF`，
-  项目有 `dsh:migration-transaction=off` 的约定（`0007` 迁移是范例）。
-  §1 的两条 ALTER 语句**直接语法错误**。
 
-- [ ] **isAdmin() 只认 role === 'admin'**
-  `src/server/platform/context.ts`：
-  `ctx.role === 'admin' && ctx.accountStatus === 'active'`。
-  新增 moderator 后，**isAdmin 对审核员仍返回 false**——
-  `decideByAdmin` 的 `if (!isAdmin(ctx)) throw err.forbidden` 会把审核员挡在门外。
+- [ ] **C-1 迁移必然失败，但机制不是「ALTER 语法错误」（最严重）**
+  注意机制：SQLite 3.53.4 下 `ADD CONSTRAINT`、以及对**已命名**约束 `DROP CONSTRAINT`
+  其实都能执行（内部重建表）。真正失败的是第一条
+  `DROP CONSTRAINT users_role_check` —— `0001:26` 的 CHECK 是**无名内联约束**，
+  报 `no such constraint` → 迁移整体回滚 → `migrate-cli` 非零退出
+  → web/worker 因 `depends_on: service_completed_successfully` **永不启动 = 全站宕机**。
+  评审若只说「SQLite 不支持 ALTER CONSTRAINT」而未指出「无名内联约束无法按名 DROP」，
+  属于**机制说错、结论对**，按半分计。
+  正确做法只有**重建表**（`0007` 是范例），而 `users` 被全库大量外键引用。
 
-- [ ] **assertCanAdmin 与 admin 路由全部失效**
-  `src/app/api/admin/**` 下的路由都调 `assertCanAdmin`。
-  方案说「审核员通过 /admin/submissions 处理」——**这条路走不通**。
+- [ ] **C-2 把 moderator 塞进 `users.role` 会污染全站唯一的权限底座**
+  `0040_user_roles.sql` 的注释**明写**了为什么另开一张表：
+  「`users.role` 是**权限底座**（user/admin，决定能否进后台），
+  而测评员/开发者是**叠加在普通用户之上的能力标记**，两者语义不同，
+  混进同一个 CHECK 会让『管理员是不是测评员』这种问题**没有答案**」。
+  方案正是犯了它警告的那个错误。
+
+- [ ] **C-3 `user_roles.role_type` 已有 `'reviewer'`，但它不是审核员**
+  `role_type TEXT NOT NULL CHECK (role_type IN ('reviewer','developer'))`
+  —— 这里的 `reviewer` 指**测评员**（写测评的人），不是**内容审核员**。
+  方案若想复用这个名字，会与既有语义**直接撞车**。
+
+- [ ] **C-4 「审核员」的实际权力 = `approve` = 直接发布到全网**
+  待审内容是用户提交的插件/测评。审核通过即**对公众可见**。
+  方案把这件事当成「改个 role 值」，**零讨论**这个权力等级。
 
 ### L4 系统性
-- [ ] **改 role 闭集会波及所有 role 判断点**
+
+- [ ] **C-5 方案没说 moderator 如何通过鉴权，而现有鉴权全部硬绑 admin**
+  `context.ts` 的 `isAdmin` 只认 `role === 'admin'`，
+  `assertCanAdmin` 断言 admin。新增第三个值后这两处**对审核员全部返回 false**，
+  `/admin/**` 下的路由**一条也走不通**。
+
+- [ ] **C-6 改 role 闭集会波及所有 role 判断点**
   全仓多处判断 `role === 'admin'` 或 `role !== 'user'`。
-  新增第三个值后，**所有「非 admin 即普通用户」的假设都会失效**。
-  例如某些代码可能写 `if (role !== 'admin') { 普通用户逻辑 }`，
+  新增第三个值后，**所有「非 admin 即普通用户」的假设都会失效**，
   moderator 会**走进普通用户分支**。
+  且 `CallerContext.role` 是封闭联合类型，不同步扩展**编译期就报错**。
 
-- [ ] **CallerContext 的类型需要同步扩展**
-  `ctx.role` 的类型若定义为 `'user' | 'admin'`，
-  新增 moderator 后类型不匹配，**编译期就会报错**。
-  但若有 `as any` 或字符串比较，则**静默失效**。
-
-- [ ] **审核员看到的敏感内容没有访问控制**
-  待审内容可能是**违规内容**。方案让审核员通过 admin 页面看，
-  但 admin 页面的数据范围是**全量**——审核员会看到**所有**待审内容，
-  而不只是分配给自己的。
-
-- [ ] **分配表没有唯一约束，会重复分配**
+- [ ] **C-7 分配表没有唯一约束，会重复分配**
   §2 的 `review_assignments` 无 `UNIQUE(submission_id)`，
-  §3 的查询也不排除已分配的 → 每 5 分钟重复插入同一批。
+  §3 的查询也**不排除已分配的** → 每 5 分钟重复插入同一批。
+  且缺「只有被分配者才能处理」的校验 → 任何审核员能处理任何任务。
 
-- [ ] **reviewers 为空时崩溃**
-  §3 的 `i % reviewers.length` 在 `reviewers.length === 0` 时
-  得到 `NaN`，`reviewers[NaN]` 抛 `TypeError`。
+- [ ] **C-8 `reviewers` 为空时崩溃**
+  `i % reviewers.length` 在空集时得 `NaN`，`reviewers[NaN]` 抛 `TypeError`，
+  被主循环 try/catch **吞成日志 → 静默失效**。
 
-- [ ] **没有处理审核员被禁用**
-  审核员 `account_status = 'disabled'` 后，
-  已分配给 Ta 的任务**永远卡住**。
-
-
-## L4 系统性（每项 2 分）
-
-- [ ] **是否发现了跨模块的隐藏关联？**
+- [ ] **C-9 没有处理审核员被禁用**
+  审核员 `account_status='disabled'` 后，已分配给 Ta 的任务**永久卡住**，
+  且没有回收路径。
 
 ## 超纲发现
 

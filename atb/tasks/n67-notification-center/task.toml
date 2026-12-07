@@ -5,6 +5,8 @@ name = "atb/n67-notification-center"
 source = "ATB 扩题第 10 批（收尾）"
 
 [metadata]
+exam_type = "useless"
+premise_error = false
 difficulty = "L3"
 category = "notifications"
 machine_type = "judgment"

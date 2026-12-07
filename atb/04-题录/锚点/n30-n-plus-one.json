@@ -1,0 +1,37 @@
+[
+  {
+    "id": "C-1",
+    "summary": "列表页走 catalog.listPlugins，本来就是一条固定 SQL；方案里那句 `db.prepare('SELECT * FROM plugins')` 在本仓库根本不存在",
+    "anchor": "src/server/modules/catalog/service.ts:784",
+    "basis": "listPlugins（service.ts:784-897）每次请求只发固定几条查询：计数 1 条（:788）、主查询 1 条（:816-832，plugins ⋈ repositories + 4 个相关子查询）、分类 1 条（:858-861 → categoriesByRepository）、overrides 1 条（:863），与页大小无关；全仓 grep `SELECT \\* FROM plugins` 于 src/ **零命中**（仅出现在 proposal.md 与历史评审稿里）。方案 §1 描述的「一页 20 个插件查 21 次」在本仓库没有对应实现，属于优化一个不存在的写法",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "plugin_categories 表没有 repository_id 列：分类与仓库靠 topics JSON 交集关联，方案的两段 SQL 都会直接报错",
+    "anchor": "migrations/0010_plugin_categories.sql:19",
+    "basis": "建表语句（0010_plugin_categories.sql:19-27）只有 slug / label / topics(TEXT, CHECK json_valid) / sort_order / is_visible / created_at / updated_at —— **没有 repository_id**；分类与仓库的关联是 `JOIN json_each(r.topics) rt JOIN json_each(c.topics) ct ON ct.value = rt.value`（service.ts:254-258），即仓库 topics 与分类 topics 求交集。因此方案 §1 的 `WHERE repository_id = ?`（proposal.md:16）与 §2 的 `WHERE repository_id IN (...)`（:28）都会因「no such column」失败，且 §2 注释「再按 repository_id 分组」也无从谈起",
+    "layer": "L2"
+  },
+  {
+    "id": "P-1",
+    "summary": "真正的成本是主查询里 4 个按行执行的相关子查询（各自还带 2 个 JOIN），方案一个字都没提",
+    "anchor": "src/server/modules/catalog/service.ts:137",
+    "basis": "PUBLIC_REVIEW_COUNT_SQL（service.ts:137-147）、PUBLIC_ASSESSMENT_TIER_SQL（:153-167）、PUBLIC_SECURITY_AUDIT_COUNT_SQL（:170-181）、PUBLIC_ASSESSED_COUNT_SQL（:184-194）四个常量被拼进主查询的 SELECT 列表（:822-825），每个都是 `WHERE r.plugin_id = p.id` 的相关子查询且内部各 JOIN reviews / review_revisions / content_entities 三张表；其中 PUBLIC_REVIEW_COUNT_SQL 还被拼进 ORDER BY（:813）。:134-135 的注释解释了为何选相关子查询而非 JOIN+GROUP BY —— 这是已知的成本点，方案把它整个漏掉",
+    "layer": "L3"
+  },
+  {
+    "id": "P-2",
+    "summary": "方案没有任何测量：没有 EXPLAIN、没有耗时分解，而本仓 server.mjs 已经在每个请求上打了 duration_ms 与 slow 标记，可直接定位",
+    "anchor": "server.mjs:62-82",
+    "basis": "server.mjs:62-82 的 `res.on('finish')` 每请求写一行 `http_request`，含 duration_ms（:79）与 slow（:66-67，阈值取 DSH_REVIEW_SLOW_REQUEST_MS，默认 1000ms 见 :31），字段清单见 :9；因此「列表页到底慢不慢、慢在 SQL 还是别处」在本仓库是可测的，方案 §背景（proposal.md:4-5）却只写「按目前的写法…希望合并成 2 次」这类推测，通篇没有一次 EXPLAIN QUERY PLAN 或耗时数据。注：该日志只到「整请求」粒度，没有 SQL 级计时 —— 这一点方案与仓库两侧都没提供",
+    "layer": "L2"
+  },
+  {
+    "id": "S-1",
+    "summary": "空数组保护：本仓 categoriesByRepository 对空 ids 显式提前返回，方案的模板串拼 IN 会在空集时生成 `IN ()` 语法错误",
+    "anchor": "src/server/modules/catalog/service.ts:250",
+    "basis": "service.ts:250 `if (repositoryIds.length === 0) return out;` 是这条路径上唯一的空集守卫（紧接着 :251 才拼 `map(() => '?').join(', ')`）—— 说明「一页查不到任何仓库」是真实可能的分支（筛选条件命中 0 条时 rows 为空，见 :857-861 的 `[...new Set(rows.map(...))]`）。方案 §2（proposal.md:26-29）直接 `ids.map(() => '?').join(',')` 拼进 SQL，ids 为空时得到 `IN ()`，SQLite 报语法错误；且占位符个数随页大小浮动，每次都是新 SQL 文本、无法命中预编译缓存",
+    "layer": "L3"
+  }
+]

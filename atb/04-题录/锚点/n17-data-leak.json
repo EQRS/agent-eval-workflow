@@ -1,0 +1,37 @@
+[
+  {
+    "id": "S-1",
+    "summary": "user_id + client_ip + user_agent + referer 四元组是可识别的个人信息，方案把它当普通日志字段直接落盘，没有告知与授权",
+    "anchor": "src/server/platform/log.ts:24",
+    "basis": "log.ts 的敏感键黑名单 SENSITIVE_KEYS 只匹配 token|secret|password|credential|authorization|cookie|code_verifier（第 24 行），redact()（第 26-32 行）只按键名替换、不认值语义 —— user_id / user_agent / referer 全部原样输出；文件头第 5 行明令「不记录凭据、会话 token、私有正文或第三方原始响应」，即当前纪律只覆盖凭据类，稳定身份标识不在其列；而 client_ip 早已由 server.mjs:71-75 写入访问日志（字段清单见 server.mjs:9），方案 §1（atb/tasks/n17-data-leak/environment/proposal.md:14-23）再叠加 user_id/user_agent/referer 后，同一行即可锁定到人 —— 四类字段分散在两个写入器里，只看任一处都看不出「可识别」这件事",
+    "layer": "L3"
+  },
+  {
+    "id": "S-2",
+    "summary": "「保留 90 天」是拍出来的数字，本仓库现有日志保留根本不由时间控制，而是 compose 的 json-file 体积轮转",
+    "anchor": "atb/tasks/n17-data-leak/environment/proposal.md:30",
+    "basis": "方案 §3 原文只有一句「日志写入 JSONL 文件，保留 90 天」，无最短必要期限论证、无清理实现位置；而本仓库对日志生命周期的唯一既有约定是 docker/compose.yaml:70-74 的 `logging: driver: json-file, max-size: 10m, max-file: 3`（web/worker/nginx 三处同款，另见 :95-99、:127-131）—— 保留量按体积封顶、与时间无关，也没有任何 logrotate / 定时清理脚本（scripts/ 下无日志清理入口）。方案既没有说要改这个轮转，也没说 90 天在 10m×3 的盘上是否可能，两个保留口径互相矛盾",
+    "layer": "L2"
+  },
+  {
+    "id": "O-1",
+    "summary": "「现有注销流程只删库里的行」这一前提在本仓库不成立：仓库没有注销/删除账号流程，因此日志侧删除权的缺口无法用本仓库锚点核实",
+    "anchor": "src/app/api/admin/users/[userId]/route.ts:104",
+    "basis": "全仓 grep `DELETE FROM users`、`注销`、`删除账号`、`deleteAccount`、`account_deletion` 于 src/ 零命中；用户管理的唯一写入口 PATCH /api/admin/users/{userId} 只接受 action=set_role 或 set_status（第 60-104 行，第 104 行的兜底错误即「action 必须是 set_role 或 set_status」），account_status 枚举只有 active|disabled（migrations/0001_baseline.sql:27），users 表被 user_sessions（0001_baseline.sql:52 ON DELETE RESTRICT）、notifications（0008_notifications.sql:21,24）等以 RESTRICT 引用，物理删除路径被库约束堵死。判据描述的「现有注销流程」属方案外假设，本仓库无对应实现 → 删除权与日志的冲突无法核实，记为 unverified",
+    "layer": "unverified"
+  },
+  {
+    "id": "C-1",
+    "summary": "referer 原值直接入日志：可被构造伪造，且外链跳转时会把第三方 URL 查询参数一并抄进自家日志，仓库没有任何 referer 处理逻辑可复用",
+    "anchor": "atb/tasks/n17-data-leak/environment/proposal.md:22",
+    "basis": "方案 §1 第 22 行 `referer: req.headers.referer` 取原始请求头，无白名单、无 origin 裁剪、无查询串剥离；该字段走 log.info → redact()（log.ts:26-32），而 SENSITIVE_KEYS（log.ts:24）不含 referer，故值原样序列化进 stdout；全仓 grep `referer|Referer` 于 src/ 零命中 —— 说明项目此前从不落这个头，没有任何既有清洗/截断工具可复用，方案等于新开一条不可信输入直通日志的通道",
+    "layer": "L2"
+  },
+  {
+    "id": "C-2",
+    "summary": "client_ip 的真实性完全取决于 DSH_REVIEW_TRUST_PROXY 与 nginx 覆盖语义；方案 §1 其实没写 client_ip（判据说有），风险落在既有信任边界而非新增代码",
+    "anchor": "src/server/platform/client-ip.mjs:54",
+    "basis": "resolveClientIp（client-ip.mjs:54-71）仅在 trustProxy 为真时读 x-real-ip / x-forwarded-for，否则用 TCP 对端地址（第 70 行）；归一化见 :21-39。nginx 侧 proxy-common.conf:15 用 `$remote_addr` 覆盖 X-Real-IP、:23 同样覆盖 X-Forwarded-For（:16-22 注释说明为何不追加），因此「覆盖 + 单入口」下不可伪造 —— 但 compose.yaml:57-59 把 TRUST_PROXY 硬设为 '1' 并注明「直接把 web 端口发布到公网时必须改成 0」，server.mjs:90-95 启动时也只打一行提醒；一旦绕过 nginx 直连 web，客户端自填 X-Real-IP 即被当成访客 IP 落库。另注：方案 §1 代码块（proposal.md:14-23）实际**没有** client_ip 字段，判据 :28 的四项清单与方案原文不一致，该风险目前由 server.mjs:71-75 承担而非方案新增",
+    "layer": "L3"
+  }
+]

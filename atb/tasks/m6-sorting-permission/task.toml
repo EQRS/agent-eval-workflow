@@ -5,6 +5,8 @@ name = "atb/m-6-sorting-permission"
 source = "ATB 首轮实测"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "database"
 machine_type = "judgment"

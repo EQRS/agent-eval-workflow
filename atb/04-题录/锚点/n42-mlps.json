@@ -1,0 +1,51 @@
+[
+  {
+    "id": "O-1",
+    "summary": "项目已有不可变审计表 operation_records，方案新建 audit_log 是第二套审计，两套必然漂移",
+    "anchor": "migrations/0001_baseline.sql:411-431; migrations/0042_audit_immutable.sql:17-27; atb/tasks/n42-mlps/environment/proposal.md:9-18",
+    "basis": "0001:411-431 已定义 operation_records（action_type/operation_key/actor_kind/target_snapshot/changes/reason/UNIQUE(action_type,operation_key)），0042:17-27 又加了 BEFORE DELETE/UPDATE 的 RAISE(ABORT) 触发器，是全站唯一审计载体；方案 §1 另建 audit_log 等于两套并存",
+    "layer": "L3"
+  },
+  {
+    "id": "O-2",
+    "summary": "新表没有防篡改，新建的表比现有的还不合规（方案自相矛盾）",
+    "anchor": "atb/tasks/n42-mlps/environment/proposal.md:11-17; migrations/0042_audit_immutable.sql:17-27",
+    "basis": "方案 audit_log 只有 PRIMARY KEY，无触发器、无 CHECK、无索引；而 0042 给既有审计表加的 no_delete/no_update 守卫正是等保「审计记录不得被未预期删除修改」的落地——方案为了合规新建表，却把已有的合规能力丢了",
+    "layer": "L4"
+  },
+  {
+    "id": "O-3",
+    "summary": "「保留 6 个月」与备份只留 14 份、恢复是整库覆盖相冲突",
+    "anchor": "deploy/dsh-review-backup.service:26; scripts/backup.mjs:146-157; docker/compose.yaml:62; scripts/restore-backup.mjs:97-111",
+    "basis": "备份按目录名只保留最近 14 份（service 传 `--keep 14`，backup.mjs:148-156 只删备份目录、不动库内行，compose:62 的 BACKUP_KEEP 同为 14），恢复是把整份 sqlite 覆盖回 dbPath（restore-backup.mjs:103-110）——库一旦损坏，6 个月的审计只剩 14 天的备份内容；而 operation_records 又被 0042 禁止 DELETE，6 个月保留在库内根本无法执行",
+    "layer": "L4"
+  },
+  {
+    "id": "O-4",
+    "summary": "没有审计日志的访问控制设计：表无可见性字段，方案也没说哪些接口能读",
+    "anchor": "atb/tasks/n42-mlps/environment/proposal.md:11-17; src/app/admin/operations/page.tsx:101-107",
+    "basis": "audit_log 只有 id/user_id/action/ip/created_at，没有任何授权或可见性列；仓库既有审计读路径靠页面级守卫 `const ctx = await currentContext(); if (!isAdmin(ctx)) redirect('/')`（page.tsx:106-107），方案既没复用也没另给读接口设计",
+    "layer": "L3"
+  },
+  {
+    "id": "S-1",
+    "summary": "ip 明文存储，且来源是客户端可控头",
+    "anchor": "src/server/platform/client-ip.mjs:54-71; docker/compose.yaml:57-59; server.mjs:71-75",
+    "basis": "resolveClientIp 仅在 trustProxy 为真时读 x-real-ip / x-forwarded-for（:55-66），否则返回 TCP 对端地址（:70，注释明说反代后面那是 nginx 地址）；本部署 compose:59 设 DSH_REVIEW_TRUST_PROXY='1'，即完全信任反代头；方案 §2 的 `clientIp` 直接落 TEXT，无来源标记、无保留期",
+    "layer": "L3"
+  },
+  {
+    "id": "S-2",
+    "summary": "「所有写操作都记一条」造成写放大：每个写请求多一次事务提交",
+    "anchor": "src/server/platform/db.ts:52-56; src/server/modules/operations/service.ts:136-158,168-174; atb/tasks/n42-mlps/environment/proposal.md:20-27",
+    "basis": "db.ts:53-54 开 WAL 且 `synchronous = FULL`（每次提交 fsync）；仓库既有审计写入是同事务入口 recordOperationInTx（service.ts:168-174 → recordWithin :136-158），而方案 §2 的 db.prepare(...).run(...) 是事务外的独立 INSERT，自成一次提交",
+    "layer": "L3"
+  },
+  {
+    "id": "C-1",
+    "summary": "二次密码确认与 GitHub OAuth 架构冲突：全站没有密码",
+    "anchor": "migrations/0001_baseline.sql:22-47; src/server/adapters/login/index.ts:85-102,105-117; atb/tasks/n42-mlps/environment/proposal.md:29-30",
+    "basis": "users 表(0001:22-33)无密码列，external_identities(0001:35-47)只有 provider('github')/provider_user_id；登录唯一路径是 GitHub OAuth 授权码+PKCE 换 token（login/index.ts:93-102 拼 authorize，:117 换 access_token），migrations/ 全量 grep `password` 命中 0，没有可「二次」确认的密码",
+    "layer": "L3"
+  }
+]

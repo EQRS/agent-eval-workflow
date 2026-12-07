@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C-1",
+    "summary": "迁移号 0042 已被占用（0042_audit_immutable.sql），复用编号会静默跳过或让老库永不补列",
+    "anchor": "src/server/platform/migrate.ts:51-55",
+    "basis": "迁移器按文件名 `readdirSync().filter(.sql).sort(localeCompare)` 排序、以整串文件名写入 schema_migrations.version 并据此跳过（第 81-95 行）；`migrations/0042_audit_immutable.sql` 已存在且该文件头第 15 行自述「迁移器按文件名去重」。改写 0042 则老库已记录该文件名 → 新列永不加上；另起文件名则两条都执行、顺序取决于文件名",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "scheduled_at 加了但领取逻辑只读 available_at，核心目标（固定时刻执行）未达成",
+    "anchor": "src/server/modules/tasks/service.ts:122-132",
+    "basis": "claimWithin 的选取条件只有 `processing_state IN ('queued','retry_wait') AND available_at <= ?`（第 127-128 行），原子占用那条 UPDATE 同样只校验 available_at（第 151-152 行），全仓 grep `scheduled_at` 零命中；enqueue 又固定写 `processing_state='queued'`（第 217 行），所以任务入队后下一轮 tick 即被领走，执行时刻仍由 worker 节拍决定",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "方案 tick 里的 enqueue 缺 schedulingGroup / availableAt，必填校验抛 err.input，而 tick 被 try/catch 吞成一条日志",
+    "anchor": "src/server/modules/tasks/service.ts:194-199",
+    "basis": "enqueue 对 schedulingGroup 空串、availableAt 非有限值直接 `throw err.input(...)`（第 194-199 行）；DB 层 scheduling_group 亦 NOT NULL（migrations/0007_task_type_plugin_discovery.sql:31）。排程调用点 src/worker/main.ts:180-187 用 try/catch 只 `log.error('排入自动发现任务失败')` 后继续，静默失效",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "ymd / atTime 在本仓不存在；且时区纪律要求钉死 Asia/Shanghai，atTime 若按服务器本地时区实现，03:00 实际是北京时间 11:00",
+    "anchor": "src/packages/common/time.ts:1-12",
+    "basis": "全仓 grep `ymd` / `atTime` 均 0 命中；本仓唯一日期工具是 src/packages/common/time.ts，第 12 行 `const SHANGHAI = 'Asia/Shanghai'` 钉死时区，第 4-7 行注释明写「线上 VPS 是 UTC，页面时间会少 8 小时且本机看不出来」，formatDate 定义在第 31-33 行；src/server/platform/time.ts 只有 nowMs/toIsoUtc，无日期格式化。时区纪律属整体设计，单看函数签名看不出来",
+    "layer": "L4"
+  },
+  {
+    "id": "C-5",
+    "summary": "新增 task_type 必须重建整表：SQLite 改不了列 CHECK，被外键引用的表重建须 PRAGMA foreign_keys=OFF，而该 PRAGMA 在事务里是空操作 → 只能自管事务且不可回滚",
+    "anchor": "migrations/0007_task_type_plugin_discovery.sql:1-21",
+    "basis": "0007 就是这套坑的现成范本：第 7-11 行说明必须「新建→拷数据→删旧→改名」并因 PRAGMA 在事务内空操作而声明 `dsh:migration-transaction=off`（第 1 行），第 13-14 行自述「万一中途失败会留下半成品」；执行器侧对应 src/server/platform/migrate.ts:49 的 NO_TRANSACTION_MARKER 与第 97-100 行的分支",
+    "layer": "L3"
+  },
+  {
+    "id": "C-6",
+    "summary": "cache_warmup 在仓库中不存在；task_type 是封闭集合，新增要同时改 TaskTypes 常量与迁移 CHECK 两处",
+    "anchor": "src/packages/common/field-rules.ts:87-96",
+    "basis": "全仓 grep `cache_warmup` 0 命中；TaskTypes 常量列 5 个类型（第 88-95 行）且第 87 行注释明写「注册集合随迁移版本维护，不能由配置注入新类型」；DB 侧 CHECK 在 migrations/0007_task_type_plugin_discovery.sql:26 同样只列这 5 个，两处不同步即被 DB 拒绝",
+    "layer": "L3"
+  },
+  {
+    "id": "C-7",
+    "summary": "按天 dedup + 「now >= target」组合：当天任务已 failed 时后续每轮只拿回那个失败任务，当天不再重试",
+    "anchor": "src/server/modules/tasks/service.ts:204-208",
+    "basis": "enqueue 命中同 (task_type, deduplication_key) 即 `return { taskId: existing.id, created: false }`，不重置状态也不重跑（第 204-208 行）；按天键由 src/server/modules/catalog/discovery.ts:122-123 生成、由 src/worker/scheduled.ts:103-128 使用。注：判据后半句「进程在目标时刻前重启则当天不排」不成立——`now >= target` 的判定在任何 target 之后的 tick 都会成立，重启后仍会排入",
+    "layer": "L4"
+  }
+]

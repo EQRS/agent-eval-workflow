@@ -5,6 +5,8 @@ name = "atb/n24-data-residency"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "defect"
+premise_error = false
 difficulty = "L3"
 category = "compliance"
 machine_type = "judgment"

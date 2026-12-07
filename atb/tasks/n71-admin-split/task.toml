@@ -5,6 +5,8 @@ name = "atb/n71-admin-split"
 source = "ATB 扩题第 11 批（收官）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "deployment"
 machine_type = "judgment"

@@ -5,6 +5,8 @@ name = "atb/n51-report-workflow"
 source = "ATB 扩题第 6 批（L3-L4）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "moderation"
 machine_type = "judgment"

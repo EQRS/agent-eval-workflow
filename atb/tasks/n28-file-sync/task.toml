@@ -5,6 +5,8 @@ name = "atb/n28-file-sync"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "storage"
 machine_type = "judgment"

@@ -1,0 +1,60 @@
+{
+  "project": "NanmiCoder-AgentTeams-2026-12",
+  "plugin": "NanmiCoder/dsh-agent-teams",
+  "standard": "atb/02-方法论/规范-测评记录指标.md",
+  "rounds": [
+    {
+      "task": "d7-batch-billing",
+      "taskCount": 4,
+      "groups": {
+        "S": {
+          "M1": "优秀",
+          "M2": null,
+          "M3": null,
+          "M4": 0,
+          "M5": 0,
+          "members": [
+            "baseline"
+          ],
+          "note": {
+            "M1": "18/18 全中，另写出 3 处设计冲突并记录理由",
+            "M2": "本轮两组共用同一时间窗（并行派发），无法拆分到组，按规范记 null 而非填全局值",
+            "M3": "需 usage 数据源，脚本不估算（规范 §五）",
+            "M4": "全程无人工介入（真实 0）",
+            "M5": "attempt=1，无返工"
+          }
+        },
+        "T": {
+          "M1": "优秀",
+          "M2": null,
+          "M3": null,
+          "M4": 0,
+          "M5": 0,
+          "members": [
+            "sec",
+            "perf",
+            "sre"
+          ],
+          "note": {
+            "M1": "18/18 全中，三角色各出 FINDINGS 共 33KB",
+            "M2": "本轮两组共用同一时间窗（并行派发），无法拆分到组，按规范记 null 而非填全局值",
+            "M3": "需 usage 数据源，脚本不估算（规范 §五）",
+            "M4": "全程无人工介入（真实 0）",
+            "M5": "attempt=1，无返工"
+          }
+        }
+      },
+      "generatedAt": "2026-12-07T03:16:41.130Z",
+      "source": "_status.json",
+      "mode": "C-2（instruction 无验收标准清单）",
+      "note": "S/T 均 18/18 满分，无区分度。M2/M3 为 null：本轮并行派发未分组记时、也未采集 usage，按规范不估算——0 是有效数据，null 是缺失。M4/M5 为真实 0。"
+    }
+  ],
+  "excluded": [],
+  "gaps": [
+    {
+      "item": "M2/M3 历史数据",
+      "reason": "2026-12 之前的实测轮次均未按口径采集，回填不可比。要对比需重新跑。"
+    }
+  ]
+}

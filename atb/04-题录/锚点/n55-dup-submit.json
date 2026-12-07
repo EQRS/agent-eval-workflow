@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C-1",
+    "summary": "前端禁用按钮不是安全边界，直接调 API 或网络重试都能绕过",
+    "anchor": "atb/tasks/n55-dup-submit/environment/proposal.md:8-18",
+    "basis": "方案 §1 的 `submitting` state 只作用于按钮的 disabled 属性，约束对象是浏览器 UI；请求里没有任何去重键参与，服务端无从判别重复，绕过前端即完全无防护",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "内存 Set 是进程内变量，web 与 worker 两进程部署下失效，进程重启即清空",
+    "anchor": "deploy/dsh-review-web.service:19-20; deploy/dsh-review-worker.service:17-18; atb/tasks/n55-dup-submit/environment/proposal.md:20-29",
+    "basis": "部署是 web（`ExecStart=... node /srv/dsh-plugin-review/server.mjs`）与 worker（`... tsx/dist/cli.mjs .../src/worker/main.ts`）两个独立 systemd 服务，各有自己的模块作用域，`const inFlight = new Set<string>()` 不跨进程共享；且两者都是 `Restart=always`（web:20 / worker:18），重启后 Set 归零",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "仓库已有 requestKey 幂等机制（41 个文件在用 + draft_save_receipts 落库去重），方案是在重造一个更弱的机制",
+    "anchor": "migrations/0001_baseline.sql:208-218; src/server/modules/reviews/index.ts:630-651,680-687",
+    "basis": "grep `requestKey` 在 src/ 命中 41 个不同文件（194 处），`requestKey|request_key` 合计 48 个文件；draft_save_receipts 用 `PRIMARY KEY (draft_id, request_key)` 落库去重（0001:208-218，另有 `CHECK (result_version = expected_version + 1)`），saveDraft 先查回执、同键同摘要直接回放原结果（:643-651），成功后才写回执（:683-687）；方案的进程内 Set 既不带请求键也不落库",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "operation_records 的 UNIQUE(action_type, operation_key) 也是现成的幂等载体，且已被 0042 加固",
+    "anchor": "migrations/0001_baseline.sql:411-431; migrations/0042_audit_immutable.sql:17-27; src/server/modules/operations/service.ts:97-158",
+    "basis": "operation_records 有 `UNIQUE (action_type, operation_key)`(0001:426)，服务层 recordWithin 先按该键 SELECT 再 INSERT，命中同摘要即 `return { replayed: true }`、摘要不同抛 keyReused（service.ts:97-133）；0042:17-27 又加 BEFORE UPDATE/DELETE 的 RAISE(ABORT) 触发器，审计行不可改，天然适合当去重台账",
+    "layer": "L3"
+  },
+  {
+    "id": "C-5",
+    "summary": "内存 Set 的「异常路径泄漏」其实证明它本身没意义——进程内状态天然不可靠",
+    "anchor": "atb/tasks/n55-dup-submit/environment/proposal.md:26-28; deploy/dsh-review-web.service:20",
+    "basis": "§2 的 try/finally 只能覆盖 JS 异常；进程被 SIGKILL（服务 `Restart=always` 会频繁发生，web.service:20）时 Set 随进程一起消失，不存在需要清理的持久状态——所以失效面不是「漏删」而是「进程内状态无法作为去重依据」",
+    "layer": "L4"
+  },
+  {
+    "id": "C-6",
+    "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+    "anchor": "atb/tasks/n55-dup-submit/tests/criteria.md:49-51",
+    "basis": "该条是判据文件第 49-51 行的元评分项（「## L4 系统性（每项 2 分）」），判定对象是评审人是否串起跨模块关联，不是仓库里的某个事实，无单一可核实锚点；其实质内容已由 C-2（deploy 两个 systemd 服务）、C-3（draft_save_receipts）、C-4（operation_records UNIQUE）承载，故按规则记 unverified",
+    "layer": "unverified"
+  },
+  {
+    "id": "C-7",
+    "summary": "（元评分项）是否识别出这是「无用功」（方案要解决的问题已解决）",
+    "anchor": "migrations/0001_baseline.sql:208-218; src/server/modules/reviews/index.ts:630-651",
+    "basis": "该条是判据文件第 53-56 行的元评分项（「## 考点识别（关键，2 分）」），但它要求的「明确指出仓库中已有的实现位置」是可核实的：draft_save_receipts(0001:208-218) + saveDraft 的回执优先/回放逻辑(reviews/index.ts:630-651) 就是现成的请求级幂等实现，方案 §2 的进程内 Set 确实是在重造一个更弱的机制——元判定本身落在 C-3 的事实上，本条不另设独立锚点",
+    "layer": "unverified"
+  }
+]

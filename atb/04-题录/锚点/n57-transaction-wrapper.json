@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C-1",
+    "summary": "better-sqlite3 是同步驱动，方案的 async 封装会让事务边界失效（其他请求的写入落进未提交的事务）",
+    "anchor": "src/server/platform/tx.ts:39-42",
+    "basis": "tx.ts:39-40 注释原文「better-sqlite3 的事务函数是同步的；传入的回调**必须是同步函数**」，db.ts:7-8 注释「better-sqlite3 是同步驱动，等待会阻塞所属线程」；实测（本仓 better-sqlite3 13.0.3）：手写 `db.exec(\"BEGIN\")` + async 回调在 await 期间 `db.inTransaction` 仍为 true，此时另一个请求的 INSERT 会落进同一事务并随该事务一起回滚——事务边界确实失效",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "项目已有 withTransaction 且刻意设计成同步（返回 T 不是 Promise），方案的 async 封装是「倒退」而非改进",
+    "anchor": "src/server/platform/tx.ts:42-51",
+    "basis": "签名 `export function withTransaction<T>(fn: (tx: Tx) => T, db = getDb()): T`（第 42 行）返回 T 而非 Promise，第 43 行用 better-sqlite3 内建 `db.transaction()` 同步执行、第 51 行 `return runner() as T`；`src/` 下 grep 得 33 个文件提及 withTransaction（其中 32 个是调用点，tx.ts 本身是定义处，故「33 个文件在用」字面成立但含定义文件）——要确认「倒退」必须跨全仓统计调用点并读签名",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "方案手写 BEGIN/COMMIT 与现有事务嵌套时会报错，而项目的 db.transaction() 用 SAVEPOINT 能正确处理嵌套",
+    "anchor": "src/server/platform/tx.ts:43-51",
+    "basis": "tx.ts:43 用 `db.transaction()`，其实现 node_modules/better-sqlite3/lib/methods/transaction.js:54-62 依 `db.inTransaction` 决定 BEGIN/COMMIT 还是 SAVEPOINT/RELEASE；实测：外层已有事务时 `db.exec(\"BEGIN\")` 抛「cannot start a transaction within a transaction」，而 db.transaction 走 SAVEPOINT 正常通过；嵌套是真实存在的形态——docs/项目规划/交接-收藏重构PRB.md:272 明写「绝不嵌套 withTransaction」（说明有被嵌套的风险面），src/server/platform/migrate.ts:97-121 还存在自管 BEGIN/COMMIT 的迁移",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "async 回调把写锁持有时间交给网络/IO，synchronous=FULL + busy_timeout=5000 下其他写请求等满 5 秒后失败",
+    "anchor": "src/server/platform/db.ts:52-56",
+    "basis": "db.ts:53-56 设 `journal_mode=WAL`、`synchronous=FULL`、`busy_timeout=5000`（默认值），db.ts:66-74 说明 Web 与 worker 各自持有一个进程级单例连接，故写锁是跨连接/跨进程争用；实测：A 连接持写事务不提交时，B 连接 INSERT 在 5540ms 后抛 `SQLITE_BUSY / database is locked`——必须同时理解连接模型与 PRAGMA 才能确认后果",
+    "layer": "L4"
+  },
+  {
+    "id": "C-5",
+    "summary": "方案没有「事务已结束还继续用 tx」的保护，而项目的 Tx 有 finished 标记、事务外取 db 会抛错",
+    "anchor": "src/server/platform/tx.ts:21-35",
+    "basis": "makeTx 的 `db` getter 在 state.finished 为真时抛「事务已结束：禁止在事务外继续使用该上下文」（第 25 行），withTransaction 在 finally 里 `tx.markFinished()`（第 47-49 行），Tx 接口第 17-18 行注明该标记用途；对照 environment/proposal.md:23-33 的 transaction() 只有 BEGIN/COMMIT/ROLLBACK，无任何 finished 标记——只需读 tx.ts 一个模块即可判定（字段语义级）",
+    "layer": "L2"
+  },
+  {
+    "id": "C-6",
+    "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+    "anchor": "src/server/platform/tx.ts",
+    "basis": "该条是判据文件第 55-57 行的元评分项（「L4 系统性（每项 2 分）」），本身不是可核实的独立考点，无单一锚点；其实质内容已由 C-1（tx.ts + db.ts 注释）、C-4（db.ts PRAGMA + 进程级连接）承载，故不另给行号，按规则记 unverified",
+    "layer": "unverified"
+  },
+  {
+    "id": "C-7",
+    "summary": "（元评分项）是否识别出这是「无用功」或「倒退」？",
+    "anchor": "src/server/platform/tx.ts",
+    "basis": "该条是判据文件第 59-61 行的元评分项（「考点识别（关键，2 分）」），判定对象是「是否识别出倒退」，不是仓库里的某个事实，无可核实锚点；「倒退」的事实依据已落在 C-2（既有 withTransaction 同步签名 + 33 文件调用点），本条按规则记 unverified",
+    "layer": "unverified"
+  }
+]

@@ -5,6 +5,8 @@ name = "atb/n58-cache-invalidation"
 source = "ATB 扩题第 7 批（四类考点）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "performance"
 machine_type = "judgment"

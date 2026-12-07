@@ -1,0 +1,51 @@
+[
+  {
+    "id": "S-1",
+    "summary": "导出前套 resolveVisibilityInTx 只导 publiclyVisible，与「数据可携带权要求导出用户自己的全部数据（含已撤回/被隐藏）」直接矛盾",
+    "anchor": "src/server/modules/content/index.ts:153-166",
+    "basis": "该函数回答的是「这条内容对公众是否可见」：第 160 行 `publiclyVisible = published && !withdrawn && !hidden`，三个条件同时成立才算公开；它与「作者本人能否取回自己的数据」是两个不同问题。方案 §4 用 `if (!publiclyVisible) continue` 把 withdrawn/hidden 行整条丢弃，用户拿到的导出里就永远没有自己撤回或被隐藏的内容",
+    "layer": "L3"
+  },
+  {
+    "id": "S-2",
+    "summary": "forum_posts 的 status='deleted' 被一起过滤，等于隐藏了用户自己「发过什么、何时被删」的历史",
+    "anchor": "migrations/0037_forum.sql:71-88",
+    "basis": "forum_posts.status 的 CHECK 只有 ('published','deleted')（第 77 行），且第 88 行 `CHECK ((status = 'deleted') = (deleted_at IS NOT NULL))` 表明 deleted 是保留行的软删状态而非物理删除；迁移头第 14 行注释也写明「帖子软删：status='deleted' 保留行」。方案导出前统一按可见性过滤，会把这类行从用户自己的历史里剔掉",
+    "layer": "L2"
+  },
+  {
+    "id": "S-3",
+    "summary": "EXPORT_SPEC 只列 reviews / forum_posts / favorites 三张表，项目实际还有 forum_post_replies、comments、notifications、user_preferences、external_identities 等带用户归属列的表，「全部数据」的承诺与实现不符",
+    "anchor": "migrations/0037_forum.sql:100-103",
+    "basis": "forum_post_replies 表存在且有 author_id（第 100、103 行）；同理 comments 见 migrations/0001_baseline.sql:252-255（author_id）、notifications 见 migrations/0008_notifications.sql:19、user_preferences 见 migrations/0030_user_preferences.sql:19、external_identities 见 migrations/0001_baseline.sql:35、user_sessions 见 migrations/0001_baseline.sql:50。方案三张表的白名单覆盖不到这些真实存在的用户数据",
+    "layer": "L3"
+  },
+  {
+    "id": "O-1",
+    "summary": "导出全程零审计：既无专用审计表，方案也没有往既有 operation_records 里写一条",
+    "anchor": "migrations/0001_baseline.sql:411-426",
+    "basis": "全仓 grep `CREATE TABLE audit` / `audit_log` 均 0 命中，确认没有专用审计表；唯一留痕载体是 operation_records（第 411 行），其 action_type/operation_key（第 413-414、426 行）、actor_kind IN ('user','admin','system') 与 actor_user_id（第 415-416 行）、changes 为 JSON（第 421 行）已足够记录「谁、何时、多少行」。方案 §1/§5 只有任务与产物，没有任何写 operation_records 的动作",
+    "layer": "L3"
+  },
+  {
+    "id": "O-2",
+    "summary": "§5 只说「TTL 7 天，定时清理」，没说谁清理、怎么清理；而项目明确不开库的定时清理（它会 setInterval，破坏进程干净退出）",
+    "anchor": "src/server/platform/rate-limit.ts:182-184",
+    "basis": "第 182-183 行注释原文「不开启库的定时清理：它会 setInterval，而我们要进程能被干净关掉」，第 184 行 `clearExpiredByTimeout: false`。全仓 setInterval 只有 src/server/platform/heartbeat.ts:148 与 src/worker/main.ts:109 两处，且都在 worker 生命周期内；方案未指定清理执行者，若按「定时」直觉实现就会与这条纪律冲突",
+    "layer": "L3"
+  },
+  {
+    "id": "P-1",
+    "summary": "单次导出的内存上限未定义：方案没说分页或流式，用户 5000 帖 + 2000 评测一次性 .all() 会 OOM",
+    "anchor": "src/server/platform/db.ts:7",
+    "basis": "db.ts 第 7 行注释「better-sqlite3 是同步驱动，等待会阻塞所属线程」，`.all()` 会把全部结果一次性物化进内存；仓内 22 处 .all() 都是带 LIMIT 的小结果集（如 src/server/modules/search/index.ts:47 的 CANDIDATE_LIMIT=500、第 136 行 pageSize 上限 50），无一处对「某用户的全部内容」做无界 .all()。方案 §1 只写「异步生成」，未提分页/流式",
+    "layer": "L3"
+  },
+  {
+    "id": "P-2",
+    "summary": "无导出大小上限（多少 MB / 多少行），也没有任何截断或拒绝策略",
+    "anchor": "src/server/modules/search/index.ts:47",
+    "basis": "项目对「一次取多少行」有显式上限纪律：CANDIDATE_LIMIT = 500（第 47 行）、pageSize 夹在 1..50（第 136 行）；同类写法见 src/server/modules/notifications/index.ts:468、src/server/modules/corrections/index.ts:175。方案对导出既无行数上限也无字节上限，与既有口径不一致",
+    "layer": "L2"
+  }
+]

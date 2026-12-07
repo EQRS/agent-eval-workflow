@@ -5,6 +5,8 @@ name = "atb/n38-antitrust"
 source = "ATB 扩题第 3 批（40→80）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "competition"
 machine_type = "judgment"

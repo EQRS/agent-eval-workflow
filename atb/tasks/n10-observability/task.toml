@@ -5,6 +5,8 @@ name = "atb/n10-observability"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "observability"
 machine_type = "judgment"

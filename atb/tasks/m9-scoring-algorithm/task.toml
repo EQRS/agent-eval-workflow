@@ -5,6 +5,8 @@ name = "atb/m-9-scoring-algorithm"
 source = "ATB 首轮实测"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "algorithm"
 machine_type = "judgment"

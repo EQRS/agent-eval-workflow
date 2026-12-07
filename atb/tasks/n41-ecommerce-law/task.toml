@@ -5,6 +5,8 @@ name = "atb/n41-ecommerce-law"
 source = "ATB 扩题第 4 批（48→80）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "ecommerce"
 machine_type = "judgment"

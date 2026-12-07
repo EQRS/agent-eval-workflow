@@ -5,6 +5,8 @@ name = "atb/n54-retention-policy"
 source = "ATB 扩题第 6 批（L3-L4）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "compliance"
 machine_type = "judgment"

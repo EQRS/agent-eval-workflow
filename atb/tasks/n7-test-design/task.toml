@@ -5,6 +5,8 @@ name = "atb/n7-test-design"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "testing"
 machine_type = "judgment"

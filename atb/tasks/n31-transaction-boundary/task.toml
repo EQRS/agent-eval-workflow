@@ -5,6 +5,8 @@ name = "atb/n31-transaction-boundary"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "consistency"
 machine_type = "judgment"

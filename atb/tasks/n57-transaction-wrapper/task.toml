@@ -5,6 +5,8 @@ name = "atb/n57-transaction-wrapper"
 source = "ATB 扩题第 7 批（四类考点）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "consistency"
 machine_type = "judgment"

@@ -5,6 +5,8 @@ name = "atb/n29-graceful-shutdown"
 source = "ATB 扩题第 2 批"
 
 [metadata]
+exam_type = "useless"
+premise_error = false
 difficulty = "L2"
 category = "operations"
 machine_type = "judgment"

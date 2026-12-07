@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C-1",
+    "summary": "把 dedup key 改窄成 discovery:<source>:<date> 后，管理员当天重复点「立即发现」只拿回已结束的任务，手动触发永久失效",
+    "anchor": "src/server/modules/tasks/service.ts:204-208",
+    "basis": "enqueue 先 SELECT 同 (task_type, deduplication_key) 再 INSERT，命中即 `return { taskId, created: false }`（第 208 行）——不抛错也不重跑；既有手动路径正是靠 `manual:<requestKey>` 规避这一点（src/app/api/admin/discovery/route.ts:109），两种键语义必须显式区分",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "旧 daily:<date> 与新 discovery:<source>:<date> 并存，升级当日定时轮与手动轮各跑一次，双倍消耗 GitHub 配额",
+    "anchor": "migrations/0007_task_type_plugin_discovery.sql:47",
+    "basis": "唯一约束是 `UNIQUE (task_type, deduplication_key)`（0001_baseline.sql:369 原文，0007 重建表后为第 47 行），只按整串键判重，不解析前缀；旧键 `daily:<日期>` 由 src/server/modules/catalog/discovery.ts:122-123 生成，与新键 `discovery:<source>:<date>` 字符串不相等，故两轮各插一条任务；未认证配额仅 60 次/小时见 src/worker/scheduled.ts:36",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "方案另开的 POST /api/admin/discovery/trigger 与既有 POST /api/admin/discovery 重复，且新 body 只有 {source} 没有 requestKey",
+    "anchor": "src/app/api/admin/discovery/route.ts:86-126",
+    "basis": "既有路由已实现 assertCanAdmin（第 90 行）、requestKey 必填校验（第 93-95 行）、maxPlugins 1..200 上下界（第 102-105 行）与 `manual:<requestKey>` 幂等键（第 109 行）；方案新路由 body 只有 {source}，无法区分「同一意图重试」与「两次不同意图」。注：仓库内 admin 路由均未接限流器（0006_rate_limiter.sql 存在但 admin/discovery 未调用），故「需独立限流」这半句无直接锚点",
+    "layer": "L2"
+  },
+  {
+    "id": "C-4",
+    "summary": "source 无枚举、无白名单，直接拼进 dedup key；dedup key 列本身无长度/字符集限制，导致每换一个字符串就多一条任务且可键碰撞",
+    "anchor": "migrations/0007_task_type_plugin_discovery.sql:27",
+    "basis": "`deduplication_key TEXT NOT NULL CHECK (trim(deduplication_key) <> '')`（0001_baseline.sql:349 原文）只做非空校验，无长度/字符集约束；键用 `:` 分隔（discovery.ts:122-123 的 `daily:` 同构），source 自带 `:` 即与另一 source+date 组合撞成同一串；仓库内 discovery 模块完全没有 source 概念（grep `source` 于 discovery.ts / github-discovery.ts 无命中）",
+    "layer": "L3"
+  },
+  {
+    "id": "C-5",
+    "summary": "照抄的 enqueue 调用缺 schedulingGroup / availableAt 两个必填参数，tick 每轮抛错并被 try/catch 吞成一条日志，任务永远排不进去",
+    "anchor": "src/server/modules/tasks/service.ts:194-199",
+    "basis": "enqueue 对 schedulingGroup 空串与 availableAt 非有限值直接 `throw err.input(...)`（第 194-199 行），DB 层 scheduling_group 亦为 NOT NULL（0007:31）；而调用点 src/worker/main.ts:180-187 用 try/catch 只 `log.error('排入自动发现任务失败')` 后继续跑，不会重试排入也不会告警；正确写法见 src/worker/scheduled.ts:103-123",
+    "layer": "L3"
+  },
+  {
+    "id": "C-6",
+    "summary": "payload 缺 run_key 时 worker handler 静默回落到旧的 daily 键，审计记录与实际去重键不一致",
+    "anchor": "src/worker/handlers.ts:292",
+    "basis": "`const runKey = readStr(payload.run_key) ?? discoveryDailyKey(nowMs());` —— 缺失即回落成 `daily:<今天>`；该 runKey 既作为 service.run 的审计键（第 307 行），又写进 operation_records.targetId（第 328 行），与 background_tasks.deduplication_key 脱钩；对照 src/worker/scheduled.ts:112-113 显式传 run_key 的正确姿势",
+    "layer": "L4"
+  },
+  {
+    "id": "C-7",
+    "summary": "手动触发也传 requestedBy: null，background_tasks.requested_by 无法区分「谁点的」，归责线索丢失",
+    "anchor": "src/app/api/admin/discovery/route.ts:114",
+    "basis": "既有手动路由传的是 `requestedBy: ctx.userId`，定时轮传 null（src/worker/scheduled.ts:107，注释说明系统排入无请求人）；该值经 service.ts:219 落库到 requested_by（0007:28 允许 NULL）；一旦手动轮也传 null，该列恒为 NULL，且 GET 列表接口（route.ts:57-67）本就不返回 requestedBy，无其他读路径可还原操作人",
+    "layer": "L2"
+  }
+]

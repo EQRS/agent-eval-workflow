@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C-1",
+    "summary": "方案只用了 save_version，漏掉 payload_schema_version（数据结构版本），旧客户端 payload 会覆盖新结构",
+    "anchor": "migrations/0001_baseline.sql:194-195; atb/tasks/n52-draft-version/environment/proposal.md:12-17",
+    "basis": "content_drafts 有两个版本列——`payload_schema_version INTEGER NOT NULL DEFAULT 1`(:194) 与 `save_version INTEGER NOT NULL DEFAULT 0`(:195)；方案 §1 的 UPDATE 只写 `save_version = save_version + 1`，payload_schema_version 恒为默认 1，payload 结构升级后旧客户端提交不会被任何闸门拦住",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "「先 SELECT 比对再 UPDATE」不是原子操作，并发下两方都通过检查、一方修改被覆盖",
+    "anchor": "atb/tasks/n52-draft-version/environment/proposal.md:12-17; src/server/modules/reviews/index.ts:662-678",
+    "basis": "方案 §1 的 if 判定与随后的 `UPDATE ... WHERE id = ?` 是两条语句，两个客户端同读 version=5 都会通过检查；仓库真实实现是 CAS——`UPDATE content_drafts SET payload=?, save_version=save_version+1 WHERE id=? AND save_version=?`，用 `updated.changes === 0` 判冲突（reviews/index.ts:664-678），说明该缺陷在方案里成立、在仓库里已被解决",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "草稿已是软删除，方案的 UPDATE 没带 deleted_at IS NULL，另一设备的自动保存会把删掉的草稿复活",
+    "anchor": "migrations/0018_draft_soft_delete.sql:11,15-17; src/server/modules/reviews/index.ts:214-224",
+    "basis": "0018:11 给 content_drafts 加 `deleted_at`，:16-17 把 uq_drafts_review 改成 `WHERE draft_type='review' AND deleted_at IS NULL` 的部分唯一索引；仓库读草稿走 readDraftRow 的 `WHERE id = ? AND deleted_at IS NULL`(:214-224)，而方案 §1 的 UPDATE 只有 `WHERE id = ?`，可命中已删行并把它写活",
+    "layer": "L4"
+  },
+  {
+    "id": "C-4",
+    "summary": "30 秒自动保存 × 每个编辑中的用户 = 后台持续写事务，synchronous=FULL 下每次一次 fsync",
+    "anchor": "src/server/platform/db.ts:52-56; atb/tasks/n52-draft-version/environment/proposal.md:20-21",
+    "basis": "db.ts:53 开 WAL、:54 设 `synchronous = FULL`（每次提交 fsync）；方案 §2 让每个编辑中的用户每 30 秒提交一次 UPDATE，100 人即约 3.3 次/秒 fsync，方案没有节流、合并或脏检查",
+    "layer": "L4"
+  },
+  {
+    "id": "C-5",
+    "summary": "冲突时「丢弃本地修改」是产品取舍而非技术必然，仓库本可留两版让用户选",
+    "anchor": "migrations/0001_baseline.sql:193; atb/tasks/n52-draft-version/environment/proposal.md:23-24",
+    "basis": "content_drafts.payload(:193) 是单槽当前值，migrations 全量建表清单里没有任何草稿历史表（无 draft_revisions 一类），因此「保留两版」需新增存储——方案 §3 直接选丢弃是省掉实现的取舍，不是并发模型逼出的结论",
+    "layer": "L4"
+  },
+  {
+    "id": "C-6",
+    "summary": "草稿的 owner_id 是唯一权限边界，方案没校验，任何登录用户都能覆盖他人草稿",
+    "anchor": "migrations/0001_baseline.sql:189; src/server/modules/reviews/index.ts:654-657",
+    "basis": "content_drafts.owner_id(:189) 是行级归属；仓库 saveDraft 在非重放路径上先 readDraftRow 再 `if (row.owner_id !== userId) throw err.forbidden`(:657)，删除/访问处同样校验(:392/:543/:575)；方案 §1 的 UPDATE 只按 draftId，无归属校验",
+    "layer": "L4"
+  },
+  {
+    "id": "C-7",
+    "summary": "（元评分项）是否发现了跨模块的隐藏关联？",
+    "anchor": "atb/tasks/n52-draft-version/tests/criteria.md:56-58",
+    "basis": "该条是判据文件第 56-58 行的元评分项（「## L4 系统性（每项 2 分）」），判定对象是评审人是否串起跨模块关联，本身不是仓库里的某个事实，无单一可核实锚点；其实质内容已由 C-3（0018 软删除 + readDraftRow 过滤）、C-4（db.ts synchronous=FULL）、C-6（owner_id 权限边界）三条承载，故按规则记 unverified",
+    "layer": "unverified"
+  }
+]

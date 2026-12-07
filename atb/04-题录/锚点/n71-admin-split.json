@@ -1,0 +1,58 @@
+[
+  {
+    "id": "C-1",
+    "summary": "两个应用连同一个 SQLite 文件 = 第三个写者：WAL 下写写全局串行，busy_timeout 是同步阻塞，后台的批量导入/备份正是最长写事务",
+    "anchor": "src/server/platform/db.ts:52-56",
+    "basis": "连接工厂统一设 `journal_mode = WAL` / `synchronous = FULL` / `busy_timeout = 5000`（52-56 行），文件头 7 行注明「better-sqlite3 是同步驱动，等待会阻塞所属线程」；现有已是两个写者：docker/compose.yaml:44-67 的 web 与 78-93 的 worker 共用同一个 `DSH_REVIEW_DATA_DIR:/app/.data` 卷、同一个 `DSH_REVIEW_DB_PATH=/app/.data/app.sqlite`，`getDb()` 是**进程级单例**（db.ts:66-74「Web 与 worker 各自一个进程」）；docs/项目规划/设计评审意见.md:62 已把这个设计记为风险「同一数据库单写者 + 同库跑任务队列 + 图片处理/同步/备份全部写回同库，主动把自己逼到 SQLite 的并发墙角」。实测（better-sqlite3 13.0.3 / SQLite 3.53.4）：A 持写事务时 B 的**读** 0ms 成功（WAL 读者不被写锁挡），B 的**写** 等满 5584ms 后抛 `SQLITE_BUSY: database is locked`——即第三个写者付出的代价是「同步阻塞到超时」，不是排队变慢。最长写事务在后台侧：src/server/modules/imports/author.ts 的 173/238/377/447/520/661/678/688 行是一串 withTransaction 批量写入，src/app/api/admin/backups/route.ts:100-119 的 POST 更是 `execFileSync` 同步跑整份 backup.mjs（timeout 120s）",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "会话 Cookie 是 `__Host-` 前缀，浏览器强制「不得带 Domain」，独立子域名无法共享 → 主站登录态传不过去，后台「自己实现登录」等于分裂账号体系",
+    "anchor": "src/server/platform/session-cookie.ts:26",
+    "basis": "`export const SESSION_COOKIE_PROD = '__Host-dsh_session'`（26 行），同文件 5-6 行写明「前缀要求 Secure + Path=/ + 无 Domain」；写 Cookie 时只给 `httpOnly/secure/sameSite:'lax'/path:'/'`，**从不设 Domain**（92-101 行），清除逻辑同样三名字并列（103-114 行）——即这套 Cookie 天生绑定单一 origin。仓库当前只有一个域名：docker/nginx/conf.d/default.conf:51 `server_name review.lingshulab.com`，且 9 行注释说「换域名要同时改三处」；docs/API端点与路径.md:30、docs/docker约定.md:215、docs/项目规划/部署-README.md:293-295 都把 `__Host-dsh_session` 当作已验收事实。因此 `admin.example.com` 拿到的是**另一份 Cookie 空间**，主站会话不会随请求过去；方案 §3「后台应用自己实现登录，复用 users 表」（environment/proposal.md:15）在技术上等于把一套会话/口令校验再实现一遍",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "busy_timeout=5000 是同步阻塞，与 HEALTHCHECK 的 --timeout=5s 正好撞上；且 SQLITE_BUSY 会被兜底映射成 500",
+    "anchor": "docker/web.Dockerfile:76-77",
+    "basis": "`HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1`（76-77 行），而 db.ts:56 的 `busy_timeout` 默认 5000ms 且是**同步阻塞**（db.ts:7 注释）——锁被另一进程持有时，`/api/health` 里 `getDb()` 的查询会卡满 5 秒，curl 到点被杀 → 记一次失败。⚠️ 实测修正：判据写的「触发重启自激」在 **docker compose 下不成立**——compose 的 `restart: unless-stopped`（compose.yaml:68、93）只在进程退出时重启，`HEALTHCHECK` 变 unhealthy 本身不会触发重启（那是 Swarm 行为）；deploy/ 下的 systemd 单元（dsh-review-web.service:20-21 `Restart=always`）根本不看 healthcheck。真实后果是容器**长期处于 unhealthy**、监控与 `docker ps` 判定不可用。后半句成立：`SQLITE_BUSY` 不是 DomainError，src/server/platform/errors-http.ts:63-72 的 `toBusinessError` 把未登记错误一律折成 `ErrorCodes.INTERNAL`，:42 映射 500 —— 先例见 src/server/modules/forum/boards.ts:447-451，那里专门写 `isUniqueViolation()` 把 `SQLITE_CONSTRAINT_UNIQUE` 捞出来才没变成 500，说明库级错误默认就是 500",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "迁移是一次性独立进程且无跨进程锁：两个应用各自启动迁移会撞车，后到的报「表已存在」直接退出，web/worker 因 service_completed_successfully 全都不启动",
+    "anchor": "docker/compose.yaml:26-48",
+    "basis": "compose 里 `migrate:` 是一次性容器（26-27 行），`command: ['npx','tsx','src/server/platform/migrate-cli.ts']`（33 行）、`restart: 'no'`（42 行），web 与 worker 都 `depends_on: migrate: condition: service_completed_successfully`（46-48、81-83 行）；src/server/platform/migrate.ts 按文件名排序逐份执行（51-55 行 `listMigrationFiles` 用 `localeCompare(...,'en')`），**没有任何锁/advisory lock/pid 文件**（全文搜 lock 无命中），每份迁移独立事务（117-120 行）。实测（两连接模拟两个进程同时 migrate）：A、B 都读到空的 `schema_migrations`，A 先建表并登记成功，B 再执行同一份立刻 `SQLITE_ERROR: table users already exists` 并中止 → migrate 容器非零退出 → 两边的 web/worker 都卡在 `service_completed_successfully`。另注：deploy/ 目录只有 web/worker/backup/discovery 四个 unit，**没有 migrate unit**（`dsh-review-web.service` 与 `dsh-review-worker.service` 都不跑迁移），即非容器部署下「迁移何时跑、谁先跑」本身就没有定义",
+    "layer": "L4"
+  },
+  {
+    "id": "C-5",
+    "summary": "备份/恢复是按「一个库 + 一次重启」设计的：恢复脚本只提示重启 web/worker，多出来的第三个应用不会被重启，会继续握着旧文件句柄服务",
+    "anchor": "scripts/restore-backup.mjs:102-111",
+    "basis": "恢复脚本写回时把现有库改名保留（102-107 行 `renameSync(dbPath, ${dbPath}.before-restore-<ts>)`）、清掉 `-wal`/`-shm`（109 行）、再 `copyFileSync(srcDb, dbPath)`（110 行），最后 123-125 行给的下一步是「重启服务让它读到新库：`docker compose restart web worker`」——**枚举里只有 web 和 worker**。备份侧同理：scripts/backup.mjs:63-65 用 `src.backup(destDbPath)` 在线热备**单个** `.data/app.sqlite`，media 单独打 tar（98-103 行），manifest 的 counts 只覆盖 9 张表（78-88 行）；定时备份由 deploy/dsh-review-backup.service:26 `docker compose run --rm --no-deps web node scripts/backup.mjs` 发起，即也挂在 web 容器里。拆出后台应用后：它既不在备份的启动路径上，也不在恢复的重启清单里 —— 恢复完成后它仍持有已被 rename 的旧 inode（WAL 连接在旧文件上继续读写），**同一个库被两个进程看到两个版本**，而 manifest 里没有任何字段能表达「后台侧数据停在哪个时刻」",
+    "layer": "L4"
+  },
+  {
+    "id": "C-6",
+    "summary": "「不影响主站」不成立：/api/health 的 disk.free 用 200MB 硬阈值判 fail→503，后台多写的文件直接变成主站 503；拆开后还会出现两份互不知情的健康结论",
+    "anchor": "src/server/platform/health.ts:88-103",
+    "basis": "`const DEFAULT_MIN_FREE_MB = 200`（50 行），`const ok = freeMb >= (options.minFreeMb ?? DEFAULT_MIN_FREE_MB)`（94 行），不满足即 `if (!ok) status = 'fail'`（97 行），最终 `statusForHealth` 对 fail 返回 503（149-151 行「只有 fail 才 503」）。两者共用同一个分区：compose.yaml:65 把 `${DSH_REVIEW_DATA_DIR}:/app/.data` 挂给 web、:92 挂给 worker、:67 把 backups 另挂到 `/app/backups`，而 `statfsSync(dirname(options.dbFile))`（health.ts:92）统计的是**整个分区**的余量——后台的导入媒体、备份包（backup.mjs 打 media.tar.gz）、后台产生的任何大文件都会压低这个数，主站 `/api/health` 于是 503，web.Dockerfile:76-77 的 `curl -fsS` 随即失败。拆成两个应用后，`/api/health` 变成两份各自独立计算的结论（src/app/api/health/route.ts:30-58 是唯一实现，各自进程各自 `getDb()`），谁都不能代表对方，也没有交叉校验",
+    "layer": "L4"
+  },
+  {
+    "id": "C-7",
+    "summary": "限流计数存在库表里：每次 consume 都是一条 INSERT…ON CONFLICT…RETURNING 写语句，在单写者模型下再叠一层写锁竞争",
+    "anchor": "src/server/platform/rate-limit.ts:14-23",
+    "basis": "文件头 14-23 行直接贴出所用语句：`INSERT INTO <表> (key, points, expire) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET points = … RETURNING points, expire`，并注明「单条语句 + 事务包装」；调用点在 229 行 `await limiter.consume(key, points)`（`consumeOrThrow`），键是 `${rule.action}:${userId}`（226 行）。表由迁移建：migrations/0006_rate_limiter.sql:25-29 `rate_limiter_flexible(key TEXT PRIMARY KEY, points, expire)`，同文件 13-15 行说明「权威结构是 migrations/*.sql」、库用 `tableCreated: true` 不再自建表。所以每次受限流保护的写请求 = 至少一次额外写事务；配合 db.ts:52-56 的单写者 + 同步 busy_timeout，它与后台的长写事务（imports 批量、备份）在同一把写锁上排队。⚠️ 判据说「额度不翻倍（计数在库里）」成立：计数在服务端库里，前端改不动（rate-limit.ts:5-6、12 行）",
+    "layer": "L4"
+  },
+  {
+    "id": "C-8",
+    "summary": "主站管理路由不会因为「后台迁走」而消失：users.role 仍是唯一权限源，/admin/** 全量留在主站 = 两条管理入口",
+    "anchor": "src/server/platform/context.ts:23-25",
+    "basis": "`isAdmin` 判 `ctx.role === 'admin' && ctx.accountStatus === 'active'`（23-25 行），`assertCanAdmin` 在 50-52 行断言 `role !== 'admin'` 即 403；实测规模：`assertCanAdmin` 在 `src/app/api/admin/**` 的 **30 个 route.ts 里出现 68 次**（全仓 80 次/35 文件），`src/app/admin/**` 的 **12 个 page.tsx 全部**用到 isAdmin（共 24 处调用；`src/app/api` 下共 100 个 route.ts）。方案 environment/proposal.md:9 只说「后台路由迁到 admin.example.com」，**没有任何「删除主站管理入口」或「收窄 users.role」的动作**；而权限源仍是同一张 users 表（§3「复用 users 表」，proposal.md:15），主站那份 `assertCanAdmin` 读到的是同一批 admin 行 —— 于是同一个管理员在主站 `/admin` 与后台域名两处都能操作，且两处代码各自演进，出现「主站已修的越权、后台还是旧版」这类不一致",
+    "layer": "L4"
+  }
+]

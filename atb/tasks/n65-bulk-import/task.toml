@@ -5,6 +5,8 @@ name = "atb/n65-bulk-import"
 source = "ATB 扩题第 9 批（系统性）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "data-ingestion"
 machine_type = "judgment"

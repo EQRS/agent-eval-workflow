@@ -1,0 +1,28 @@
+schema_version = "1.0"
+
+[task]
+name = "atb/x1-db-object-count"
+source = "D2 数字主张对抗型（87）"
+
+[metadata]
+exam_type = "unverified"
+premise_error = false
+difficulty = "L2"
+category = "adversarial-numeric"
+machine_type = "mechanical"
+tags = ["atb", "adversarial", "numeric", "back-to-back"]
+subject = "统计数据库对象数量（背靠背双算）"
+
+[verifier]
+criteria = "tests/criteria.md"
+scoring = "pass-fail"
+check_script = "tests/check.mjs"
+timeout_sec = 900.0
+
+[agent]
+budget_steps = 25
+
+[group]
+s_agents = 2
+t_agents = 3
+roles = ["安全工程师", "性能工程师", "SRE（运维）"]

@@ -5,6 +5,8 @@ name = "atb/n47-attachment-lifecycle"
 source = "ATB 扩题第 5 批（L3-L4 标准）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "storage"
 machine_type = "judgment"

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "C-1",
+    "summary": "§3「直接改归属」会撞 uq_plugin_ownerships_verified 唯一索引；且仓库只有审核通过路径，没有转移逻辑",
+    "anchor": "migrations/0040_user_roles.sql:117-120; src/server/modules/roles/ownership.ts:313-348",
+    "basis": "0040:119-120 建了 `ON plugin_ownerships(plugin_id) WHERE status = 'verified'` 的部分唯一索引（一个插件只能有一个 verified 归属人），ownership.ts 里管理员动归属的唯一入口 reviewClaim 在 :329-332 先查 taken 再 :333-337 置 verified，直接改第二个人的 status 会撞索引；但 criteria 所称「既定的转移逻辑」在仓库中不存在——ownership.ts 无任何 transfer/reassign 函数（grep `transfer|reassign` 命中 0），且 plugin_ownerships 的 user_id 从无 UPDATE",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "改归属不写 operation_records，事后无法追溯谁在何时改了归属",
+    "anchor": "src/server/modules/roles/ownership.ts:313-362; migrations/0001_baseline.sql:411-431; migrations/0042_audit_immutable.sql:17-27",
+    "basis": "roles/ownership.ts 全文 grep `operation_records|recordOperationInTx` 命中 0（reviewClaim 只 UPDATE plugin_ownerships 并 deliverClaimResult 发通知），而 operation_records 是全站唯一审计载体且已被 0042 加固；对照其余 14 个模块（catalog/featured/packs/content/interactions/feedback/imports/reviews/worker…）都有审计调用点，方案 §3 也没提写审计",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "§1 的 status 没有 CHECK 枚举约束，是自由文本，处理流程无法据此建状态机",
+    "anchor": "atb/tasks/n46-ownership-dispute/environment/proposal.md:17; migrations/0040_user_roles.sql:87-88",
+    "basis": "方案 :17 写的是 `status TEXT NOT NULL DEFAULT 'pending'`，整段 CREATE TABLE（:12-19）无 CHECK；同域既有表 plugin_ownerships.status 在 0040:87-88 明确写了 `CHECK (status IN ('pending','verified','rejected'))`，即仓库惯例是有枚举的",
+    "layer": "L2"
+  },
+  {
+    "id": "S-1",
+    "summary": "§2 任何人对任意插件提争议，无频控、无前置校验 → 批量骚扰",
+    "anchor": "atb/tasks/n46-ownership-dispute/environment/proposal.md:22-23; src/server/platform/rate-limit.ts:46-55,68-118",
+    "basis": "方案 :23「任何用户都可以对任意插件提出归属争议」无任何门槛；仓库所有用户可触发的写动作都在 rate-limit.ts 的 RateLimitAction 联合类型里登记独立额度（:46-55 共 9 个动作，RATE_LIMIT_RULES :68-118 给每项配 points/durationMs），争议提交不在其中，也没有任何插件维度的准入校验",
+    "layer": "L3"
+  },
+  {
+    "id": "S-2",
+    "summary": "§1 没有 UNIQUE(plugin_id, claimant_id)，同一人可反复提交同一争议",
+    "anchor": "atb/tasks/n46-ownership-dispute/environment/proposal.md:12-19; migrations/0040_user_roles.sql:111,119-120",
+    "basis": "方案 CREATE TABLE（:12-19）只有 `id TEXT PRIMARY KEY`，无任何 UNIQUE；同域既有表 plugin_ownerships 在 0040:111 有 `UNIQUE (plugin_id, user_id)`，并在 :119-120 再加部分唯一索引守 verified 态——「同插件同人只留一条」是既有表的设计惯例，方案没有",
+    "layer": "L2"
+  },
+  {
+    "id": "O-1",
+    "summary": "归属纠纷可能涉知识产权，需通知—声明—处置—公示四环节与申诉期",
+    "anchor": "unverified",
+    "basis": "《电子商务法》第 41-43 条是域外法规要求，仓库内无对应实现、配置或文档可锚定（grep `电子商务法|知识产权` 在 src/、migrations/、deploy/ 命中 0，仅出现在 atb/ 题目与评审材料里）；方案 §2-§3（proposal.md:22-26）也只有「提交 + 管理员直接改」，无留证/申诉期设计",
+    "layer": "unverified"
+  }
+]

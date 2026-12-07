@@ -5,6 +5,8 @@ name = "atb/n72-audit-export"
 source = "ATB 扩题第 11 批（收官）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "compliance"
 machine_type = "judgment"

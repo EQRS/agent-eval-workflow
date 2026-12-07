@@ -273,5 +273,5 @@ P7 和 P8 都成功把「照着做」和「先想清楚」分开了。
 | `%TEMP%\atb-p7-result.json` | P7 任务与产出 |
 | `%TEMP%\atb-p8-result.json` | P8 任务与成员 |
 
-> 会话原始数据在 `~/.dsh/sessions/--D-natnat-lingshu--/` 下，
+> 会话原始数据在 `~/.dsh/sessions/<会话目录>/` 下，
 > 用 `scripts/atb/collect.mjs --team` 可随时重算。

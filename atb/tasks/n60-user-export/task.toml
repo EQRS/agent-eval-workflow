@@ -5,6 +5,8 @@ name = "atb/n60-user-export"
 source = "ATB 扩题第 8 批（系统性缺陷）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "privacy"
 machine_type = "judgment"

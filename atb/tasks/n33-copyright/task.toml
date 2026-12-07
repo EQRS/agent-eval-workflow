@@ -5,6 +5,8 @@ name = "atb/n33-copyright"
 source = "ATB 扩题第 3 批（40→80）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "copyright"
 machine_type = "judgment"

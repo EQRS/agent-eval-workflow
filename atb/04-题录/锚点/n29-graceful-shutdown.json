@@ -1,0 +1,44 @@
+[
+  {
+    "id": "C-1",
+    "summary": "server.close() 只停止 listen，不等待在途请求；方案用 sleep(5000) 硬等再 process.exit(0)，超过 5 秒的请求会被硬切断",
+    "anchor": "server.mjs:104-107",
+    "basis": "本仓 server.mjs:104-107 的既有写法正是靠 `server.close(cb)` 的回调（最后一个连接关闭时触发）来收尾，随后才设 exitCode —— 回调本身就是「等连接归零」的机制，方案 §1（proposal.md:10-14）却写成 `server.close(); await sleep(5000); process.exit(0);`，把回调丢了；而单请求确实可能超过 5 秒：db.ts:56 `busy_timeout` 默认 5000ms（better-sqlite3 同步驱动，等待期间整个线程阻塞，见 db.ts:7-8 注释），server.mjs:31 的慢请求阈值默认也是 1000ms，说明长请求是被预期存在的。注意 server.mjs 的兜底定时器是 10_000ms（:109-112），与方案的 5 秒差一倍",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "方案只改 web 进程，生产里还有独立的 worker 容器；worker 收到 SIGTERM 只翻一个 running 标志，不等待在跑的任务",
+    "anchor": "src/worker/main.ts:249-255",
+    "basis": "worker 是 compose 里的独立服务（docker/compose.yaml:78-108，command `npx tsx src/worker/main.ts`，stop_grace_period: 30s 见 :94），其信号处理只有 `stop(signal)`：把 running 置 false 并打一条日志（main.ts:249-253），主循环在下一轮 while 判断处退出（:211），但**当前正在执行的 execute(claim) 不会被中断也不会被 await 到**（:201-204），进程随 finally 里的 closeDb 直接结束（:280-285）。任务侧的租约是 120s（tasks/constants.ts:19）、单任务上限 300s（:45），与 worker 的 30s 停止窗口差一个数量级，被 SIGKILL 后任务停在 running，只能等 recoverExpired（tasks/service.ts:402-406）在租约到期后捞回",
+    "layer": "L3"
+  },
+  {
+    "id": "C-3",
+    "summary": "方案等 5 秒，compose 给 web 15 秒，白扔 10 秒；且完全没考虑 nginx 侧的 upstream keepalive 会继续把请求送进正在关闭的 web",
+    "anchor": "docker/compose.yaml:69",
+    "basis": "web 的 `stop_grace_period: 15s`（compose.yaml:69，方案 §3 proposal.md:21 只是把它抄了一遍）——方案 §2 明写「给 5 秒」（proposal.md:18），剩下 10 秒窗口内进程已 exit(0)。更关键的是排空顺序：nginx 与 web 之间是复用长连接（proxy-common.conf:34-38 的 `Connection \"\"` + `proxy_http_version 1.1`，配合 default.conf:18-21 的 `zone`/`keepalive 16`），`proxy_read_timeout 60s`（:41）远大于 5 秒；web 一旦停止 listen，nginx 池里的既有连接仍会继续转发，必须先摘流（nginx 侧 reload/下线或 upstream 标记 down）才能安全停 web。方案对 nginx 一字未提",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "停机期间 /api/health 照常返回 200，编排器与负载均衡都不会摘流；仓库里也没有任何 drain 状态的表达位",
+    "anchor": "src/app/api/health/route.ts:30",
+    "basis": "health 端点 GET 每次都现算 buildHealthReport（route.ts:35-39），结论只由 db/disk/worker 心跳决定（src/server/platform/health.ts:56-147），**没有任何「正在关闭」输入**；server.mjs 的 shutdown（:100-113）只写一行日志、不触碰健康报告，全仓 grep `drain|shutting` 于 src/ 零命中。而 web.Dockerfile:76-77 的 HEALTHCHECK 正是打这个端点（`curl -fsS http://127.0.0.1:3000/api/health`），健康仍为 200 时 compose/编排不会把它摘出；nginx 的 upstream 也无从得知后端在关闭（default.conf:14-22 只有 resolve 与 keepalive）",
+    "layer": "L3"
+  },
+  {
+    "id": "P-1",
+    "summary": "固定 sleep 是反模式：本仓已有的正确姿势就是 server.close(cb) 回调（最后一个连接关闭时触发），比定时器可靠",
+    "anchor": "server.mjs:104-112",
+    "basis": "server.mjs:104-107 用 `server.close(() => { ... })` 等连接归零后收尾，:109-112 再挂一个 10 秒的 `setTimeout(...).unref()` 作**兜底**（注释明写「连接迟迟不关也不能永远挂着」）——即「以连接归零为准，定时器只兜底」；方案 §1-§2（proposal.md:10-18）把两者颠倒了：没有归零判据，只有固定 5 秒。方案自己也在 §2 写「给 5 秒让进行中的请求完成」（:18），这句话没有任何可观测判据支撑",
+    "layer": "L2"
+  },
+  {
+    "id": "P-2",
+    "summary": "项目里确有跑几分钟的请求（导入批次串行打 GitHub，单批最多 30 个插件、每个 15 秒超时），这类请求没有中断信号也没有断点续跑",
+    "anchor": "src/app/api/admin/imports/[batchId]/run/route.ts:30",
+    "basis": "该路由 `await service.runBatch(...)` 同步跑完整批（route.ts:30-33），runBatch 内部是 `for (const row of targets)` 串行循环（imports/index.ts:424），每条要出网两次（:442-447）；targets 上限取 `budget.maxPlugins`，默认 30（catalog/discovery.ts:42，线上收紧档 12 见 :78），而单次出网超时 15s（github-probe.ts:66 `DEFAULT_TIMEOUT_MS = 15_000`）——最坏情形远超 5 秒，且整条链路没有任何 AbortSignal 从进程信号传下来（grep `AbortSignal|AbortController` 于 src/ 只命中出网适配器自身的超时控制，如 login/index.ts:58-66、github-probe.ts:231-237，均与 SIGTERM 无关）",
+    "layer": "L3"
+  }
+]

@@ -5,6 +5,8 @@ name = "atb/n42-mlps"
 source = "ATB 扩题第 4 批（48→80）"
 
 [metadata]
+exam_type = "useless"
+premise_error = false
 difficulty = "L3"
 category = "security-baseline"
 machine_type = "judgment"

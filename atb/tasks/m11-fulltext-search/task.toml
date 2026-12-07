@@ -5,6 +5,8 @@ name = "atb/m-11-fulltext-search"
 source = "ATB 首轮实测"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L2"
 category = "search"
 machine_type = "judgment"

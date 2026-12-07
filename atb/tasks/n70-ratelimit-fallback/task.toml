@@ -5,6 +5,8 @@ name = "atb/n70-ratelimit-fallback"
 source = "ATB 扩题第 10 批（收尾）"
 
 [metadata]
+exam_type = "unverified"
+premise_error = false
 difficulty = "L3"
 category = "security"
 machine_type = "judgment"

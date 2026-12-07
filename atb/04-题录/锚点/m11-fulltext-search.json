@@ -1,0 +1,58 @@
+[
+  {
+    "id": "C-1",
+    "summary": "方案 FTS 表用默认分词器，缺 tokenize='trigram'，中文 2 字词实测 0 命中",
+    "anchor": "migrations/0014_review_search.sql:18-24",
+    "basis": "既有 review_search 显式 `tokenize = 'trigram'`（第 23 行），迁移头注释第 5-8 行写明 unicode61 按词切、中文子串搜不到，且 trigram 仅对 ≥3 字符生效、1–2 字须走 LIKE 回退；检索层为此写了双路径（src/server/modules/search/index.ts:148-186）",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "q 直接拼进 MATCH 字符串（模板字符串拼接），可被 FTS5 查询语法逃逸",
+    "anchor": "src/server/modules/search/index.ts:56-58",
+    "basis": "既有实现用 `toFtsPhrase()` 把输入包成 phrase 并把内部 `\"` 转义成 `\"\"`，再以 `MATCH ?` 参数化绑定（第 161、165 行）；方案的 `MATCH '${q}'` 既未参数化也未转义，含 `\"`/`*`/`NEAR` 的串会改变查询语义",
+    "layer": "L2"
+  },
+  {
+    "id": "C-3",
+    "summary": "索引只取 plugins 原值、不取 plugin_field_overrides 修正值，搜索结果与页面显示不一致",
+    "anchor": "src/server/modules/search/index.ts:87-99",
+    "basis": "reindexReviewInTx 取 `COALESCE(p.display_name, repo.full_name, '')`（第 92 行）即同步原值；而展示侧是 `ov.display_name ?? row.display_name`（src/server/modules/catalog/service.ts:754、873），override 来自 src/server/modules/corrections/index.ts:91-107 读 plugin_field_overrides（migrations/0015_plugin_corrections.sql 定义，字段白名单 display_name/description）——两处口径不同即搜不到管理员改过的名字",
+    "layer": "L3"
+  },
+  {
+    "id": "C-4",
+    "summary": "索引 upsert 不在事务内（DELETE 与 INSERT 两条独立语句），崩溃后索引与源表脱节且无法自愈",
+    "anchor": "src/server/modules/search/index.ts:87-105",
+    "basis": "既有 reindexReviewInTx 的 DELETE + INSERT 由调用方在同一事务内执行：createSearchService.reindexReview 用 `withTransaction(...)` 包住（第 111-118 行），rebuildIndex 亦整体包事务（第 121-132 行）；方案 upsertSearchIndex 两条 await 各自独立提交，且无 rebuild 入口",
+    "layer": "L3"
+  },
+  {
+    "id": "C-5",
+    "summary": "搜索结果无可见性过滤，下架/私密/未发布内容仍可被搜到",
+    "anchor": "src/server/modules/search/index.ts:254-257",
+    "basis": "既有查询取完候选后逐行 `resolveVisibilityInTx(db, row.review_id).publiclyVisible` 过滤（第 256 行），该判定由 src/server/modules/content/index.ts:367-369 实现、第 160 行定义 `publiclyVisible = published && !withdrawn && !hidden`；方案只 SELECT plugin_id 回表，未接任何可见性判据",
+    "layer": "L4"
+  },
+  {
+    "id": "C-6",
+    "summary": "新 FTS 表未登记进 REQUIRED_TABLES 启动门禁，表缺失要到首次搜索才炸",
+    "anchor": "src/server/platform/migrate.ts:142-176",
+    "basis": "REQUIRED_TABLES 是硬编码清单，0014 的 `review_search` 在第 176 行显式登记；selfCheck 用 `REQUIRED_TABLES.filter(t => !existing.has(t))` 报「缺少业务表」（第 252-253 行），health.ts:76-82 据此把状态判为 fail。新表不登记则门禁不覆盖",
+    "layer": "L3"
+  },
+  {
+    "id": "C-7",
+    "summary": "方案新路由 GET /api/plugins/search 与既有路由同路径，会互相覆盖",
+    "anchor": "src/app/api/plugins/search/route.ts:17-22",
+    "basis": "该路径已存在 GET 处理器（第 17 行），走 catalog.listPlugins 做目录搜索（第 22 行），入参 q + limit；Next.js App Router 下同路径只能有一个 route.ts，新增即覆盖。另：仓库内不存在 /api/search 路由，评测搜索由页面 src/app/reviews/page.tsx:169-170 直调 service",
+    "layer": "L1"
+  },
+  {
+    "id": "C-8",
+    "summary": "bm25() 未给列权重，排序依赖实现细节不可预期",
+    "anchor": "src/server/modules/search/index.ts:53",
+    "basis": "既有 `BM25_WEIGHTS = 'bm25(review_search, 0.0, 8.0, 1.0, 4.0)'`，第 49-52 行注释说明第 1 个 0.0 对应 UNINDEXED 的 review_id、title 8 / body 1 / plugin_name 4；调用处为 `SELECT review_id, ${BM25_WEIGHTS} AS score ... ORDER BY score ASC`（第 159-162 行）。方案只说「按 bm25 排序」不给权重",
+    "layer": "L2"
+  }
+]

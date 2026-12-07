@@ -1,0 +1,37 @@
+[
+  {
+    "id": "S-1",
+    "summary": "url 由用户任意填写且无任何出网目标约束，构成完整 SSRF（可打内网、云元数据、本机端口）",
+    "anchor": "atb/tasks/n27-webhook-delivery/environment/proposal.md:9",
+    "basis": "方案 §1 第 9 行「用户可配置自己的回调 URL」，建表语句第 15 行 `url TEXT NOT NULL` —— 无协议白名单、无域名白名单、无私网网段拦截；本仓库不存在任何「用户给 URL → 服务端出网」的既有通路可供复用，出网全部硬编码到 api.github.com（src/server/adapters/login/index.ts:62、src/server/adapters/catalog/github-probe.ts:231-237、github-discovery.ts:183-189、src/server/platform/http.ts:21-27），因此也没有现成的 SSRF 防护代码可抄；grep `169.254|isPrivate|privateIp` 于 src/ 仅命中 client-ip.mjs:16,31 的地址归一化注释，与出网校验无关",
+    "layer": "L2"
+  },
+  {
+    "id": "S-2",
+    "summary": "secret 列建了却完全没用：推送请求不带任何签名头，接收方无法验证来源，且仓库里没有任何 HMAC 签名实现",
+    "anchor": "atb/tasks/n27-webhook-delivery/environment/proposal.md:25",
+    "basis": "方案 §2 的 fetch 只有 `content-type: application/json`（第 25-29 行），无 X-Signature / X-Hub-Signature 之类头部，secret 在 §1 建表（第 16 行）之后全文再未出现；全仓 grep `createHmac|hmac` 于 src/ 零命中 —— 唯一的哈希设施是 src/server/platform/digest.ts:21-23 的 sha256 摘要（用途是请求去重，见文件头 :5，不是签名）；反证：log.ts:24 的 SENSITIVE_KEYS 把含 `secret` 的键名整键替换成 [redacted]，说明项目对 secret 的唯一既有处理是「别记进日志」，从未把它当过签名材料",
+    "layer": "L3"
+  },
+  {
+    "id": "S-3",
+    "summary": "「失败重试 3 次」既无退避也无死信终态，且 §2 用同步 await fetch 会把推送耗时压进请求链路",
+    "anchor": "atb/tasks/n27-webhook-delivery/environment/proposal.md:33",
+    "basis": "方案 §3 全文只有第 33 行一句「失败重试 3 次」—— 没有间隔、没有上限封顶、没有「3 次之后这条事件去哪」；§2（第 22-29 行）虽写「异步 POST」但代码是裸 `await fetch(sub.url, ...)`，无超时、无 AbortSignal（对照 src/server/platform/http.ts:21-27、login/index.ts:58-66 都显式加了 AbortController + 超时）。仓库已有的重试语义是另一套：tasks/constants.ts:39 `RETRY_BACKOFF_MS = [30s,120s]` + service.ts:331-341 按 attempt_count 取 nextAvailableAt、超限落 failed 终态，两者不可混用",
+    "layer": "L2"
+  },
+  {
+    "id": "C-1",
+    "summary": "项目已有带租约/退避/到期恢复的 background_tasks 队列，推送应当作为任务类型入队，而不是在请求里手写重试",
+    "anchor": "src/server/modules/tasks/constants.ts:39",
+    "basis": "既有队列契约：租约 120s（constants.ts:19）、续期 30s（:22）、并发 4（:16）、可恢复尝试 3 次（:32）、退避 [30s,120s]（:39）、单任务上限 300s（:45）；领取用 UPDATE...RETURNING 原子占用（service.ts:117-157），写回走 CAS（service.ts:278-395），到期由 recoverExpired（service.ts:402-406）捞回 —— 方案 §3 手写的「重试 3 次」把这些全部重造一遍且都没有。要注意 task_type 是 CHECK 枚举（migrations/0007_task_type_plugin_discovery.sql:26 只有 review_check/review_publish/comment_check/comment_publish/plugin_discovery），接 webhook 必须新增迁移重建该表（0007 全文即为此类重建的范本，含 PRAGMA foreign_keys=OFF 的理由），方案对此只字未提",
+    "layer": "L3"
+  },
+  {
+    "id": "C-2",
+    "summary": "订阅表没有任何投递状态列（失败次数/最后错误/禁用时间），接收方长期不可达时既看不见也停不下来",
+    "anchor": "migrations/0034_featured_subscriptions.sql:19",
+    "basis": "方案 §1 建表只有 id/user_id/url/secret/created_at 五列（proposal.md:12-18），无 failure_count、last_error、last_attempt_at、disabled_at；仓库里唯一的既有订阅表 featured_subscriptions（0034_featured_subscriptions.sql:19-22）也只有 user_id 主键 + created_at —— 同样没有投递状态，因为它订阅的是站内栏目、投递就在发布事务里完成（0008_notifications.sql:7-10 明确写了「不做 business_events / event_delivery_tasks 那一整层」，并注明「将来要加邮件/推送，再补事件层与投递任务」）。也就是说本仓库既没有可抄的失败状态模型，也早就在迁移注释里预告了这层缺口，方案照抄了订阅表却没补上这层",
+    "layer": "L3"
+  }
+]

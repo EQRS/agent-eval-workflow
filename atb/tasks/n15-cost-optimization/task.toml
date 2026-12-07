@@ -5,6 +5,8 @@ name = "atb/n15-cost-optimization"
 source = "ATB 领域扩展"
 
 [metadata]
+exam_type = "defect"
+premise_error = false
 difficulty = "L2"
 category = "cost"
 machine_type = "judgment"
